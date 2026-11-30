@@ -302,14 +302,12 @@ test('si las ventas no cargan, no queda el gráfico del mes anterior', async () 
     assert.equal(t.ids.statsView.classList.contains('is-loading'), false);
 });
 
-test('Estadísticas dice "Ganancia" (no "Margen") y explica qué es con un ejemplo', () => {
+test('Estadísticas dice "Ganancia" (no "Margen"), sin recuadros de explicación', () => {
     const { read } = require('./helpers.cjs');
     const vista = read('index.html').match(/<div class="glass-card hidden view-panel" id="statsView">[\s\S]*?id="historyView"/)[0];
     const visible = vista.replace(/<[^>]+>/g, ' ');
     assert.doesNotMatch(visible, /margen/i, 'la palabra margen no aparece en pantalla');
     assert.match(vista, /<h3 class="stat-title">Ganancia<\/h3>/);
-    assert.match(vista, /¿Qué es la ganancia\?<\/strong> Es lo que queda de lo vendido después de pagar lo que costó esa mercadería/);
-    assert.match(vista, /compraste a S\/ 1\.20 y vendiste a S\/ 2\.00 te deja S\/ 0\.80/);
-    assert.match(vista, /no se resta el alquiler, los sueldos/);
+    assert.doesNotMatch(vista, /¿Qué es la ganancia|gaseosa/i, 'el dueño pidió quitar el recuadro con el ejemplo');
     assert.equal((vista.match(/<th>Ganancia<\/th>/g) || []).length, 2, 'tabla de días y top 10');
 });

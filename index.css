@@ -368,8 +368,6 @@ body:has(.modal-overlay:not(.hidden)) { overflow: hidden; }
 .stat-detail { margin-top: 4px; color: var(--text-secondary); font-size: 13px; }
 .stat-card-margin { border-top-color: #087f66; }
 .stat-card-margin .stat-value { color: #087f66; }
-.kpi-help { margin: -6px 0 18px; padding: 10px 14px; border-left: 4px solid #087f66; border-radius: 8px; background: #e8efe4; color: var(--text-secondary); font-size: 15px; line-height: 1.5; }
-.kpi-help strong { color: var(--text-primary); }
 .stat-card-refunds { border-top-color: var(--danger); }
 .stat-card-refunds .stat-value { color: var(--danger); }
 /* Gráfico de ventas por día: leyenda en palabras (no se puede tocar) y tabla por día debajo. */

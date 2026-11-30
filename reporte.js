@@ -693,7 +693,7 @@ export function construirExcel(ExcelJS, m, graficos = {}) {
     fila = seccion(resumen, fila + 1, 'Cómo leer este reporte', 6);
     const glosario = [
         'Ventas: lo cobrado a los clientes, ya restados los descuentos. Las ventas reembolsadas no se cuentan.',
-        'Ganancia: lo que queda de las ventas después de pagar lo que costó esa mercadería. Ejemplo: una gaseosa comprada a S/ 1.20 y vendida a S/ 2.00 deja S/ 0.80. Todavía faltaría restar alquiler, sueldos y otros gastos.',
+        'Ganancia: ventas menos lo que costó comprar esa mercadería. Todavía faltaría restar alquiler, sueldos y otros gastos.',
         'Ticket promedio: lo que gasta en promedio cada cliente (ventas ÷ número de ventas).',
         'Pérdidas reales: productos vendidos por debajo de lo que costaron, más la mercadería vencida que sigue en stock.',
         'Los montos de productos y categorías son antes de los descuentos del ticket; por eso pueden sumar un poco más que las ventas.',
