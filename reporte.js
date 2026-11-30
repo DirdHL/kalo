@@ -1,5 +1,5 @@
 // Reporte profesional en Excel: cálculos (puros) + armado del libro con ExcelJS + gráficos.
-import { roundMoney, resumirVentas, estadoVencimiento, parseLocalDate, nombreCorto, toDateInputValue, toMonthInputValue, formatMoney } from "./utils.js";
+import { roundMoney, resumirVentas, estadoVencimiento, parseLocalDate, nombreCorto, toDateInputValue, toMonthInputValue, formatMoney, montosDeVenta } from "./utils.js";
 import { localPorId } from "./constants.js";
 
 export const NOMBRES_MESES = ['Enero', 'Febrero', 'Marzo', 'Abril', 'Mayo', 'Junio', 'Julio', 'Agosto', 'Setiembre', 'Octubre', 'Noviembre', 'Diciembre'];
@@ -248,12 +248,14 @@ export function calcularReporte({ ventas = [], ventasPrevias = [], productos = [
     const detalle = [...ventas].sort((a, b) => new Date(a.fecha) - new Date(b.fecha) || String(a.id).localeCompare(String(b.id))).map(venta => {
         const total = Number(venta.total) || 0;
         const costo = Number(venta.costo_total) || 0;
+        const { efectivo, yape } = montosDeVenta(venta); // en "Efectivo + Yape", cuánto entró por cada lado
         return {
             id: venta.id, fecha: new Date(venta.fecha), local: nombreLocal(venta.local),
             vendedora: nombreCorto(venta.creado_por_email) || '—', metodo: metodoTexto(venta.metodo_pago),
             productos: resumenDeItems(venta),
             subtotal: roundMoney(venta.subtotal == null ? total + (Number(venta.descuento) || 0) : Number(venta.subtotal) || 0),
-            descuento: roundMoney(Number(venta.descuento) || 0), total: roundMoney(total), costo: roundMoney(costo),
+            descuento: roundMoney(Number(venta.descuento) || 0), total: roundMoney(total),
+            efectivo: roundMoney(efectivo), yape: roundMoney(yape), costo: roundMoney(costo),
             margen: roundMoney(total - costo), reembolsada: venta.estado === 'reembolsada',
             estado: venta.estado === 'reembolsada' ? 'Reembolsada' : 'Completada'
         };
@@ -391,6 +393,7 @@ export const COLOR = {
 };
 const FMT = {
     moneda: '"S/" #,##0.00;[Red]-"S/" #,##0.00',
+    monedaRaya: '"S/" #,##0.00;[Red]-"S/" #,##0.00;"—"', // un 0 se ve como raya
     entero: '#,##0',
     pct: '0.0%',
     fecha: 'dd/mm/yyyy',
@@ -876,20 +879,22 @@ export function construirExcel(ExcelJS, m, graficos = {}) {
         { titulo: 'Subtotal', clave: 'subtotal', formato: 'moneda' },
         { titulo: 'Descuento', clave: 'descuento', formato: 'moneda' },
         { titulo: 'Total', clave: 'total', formato: 'moneda' },
+        { titulo: 'Efectivo', clave: 'efectivo', formato: 'monedaRaya' },
+        { titulo: 'Yape / Plin', clave: 'yape', formato: 'monedaRaya' },
         { titulo: 'Costo', clave: 'costo', formato: 'moneda' },
         { titulo: 'Ganancia', clave: 'margen', formato: 'moneda' },
         { titulo: 'Estado', clave: 'estado', fuente: r => (r.reembolsada ? { bold: true, color: { argb: COLOR.rojo } } : { color: { argb: COLOR.verdeOk } }) }
     ];
     const ventasHoja = hoja('Ventas', {
         color: COLOR.gris, titulo: 'Detalle de ventas',
-        anchos: [10, 11, 7, ...(m.multi ? [15] : []), 16, 15, 52, 12, 11, 12, 11, 11, 13]
+        anchos: [10, 11, 7, ...(m.multi ? [15] : []), 16, 15, 52, 12, 11, 12, 12, 12, 11, 11, 13]
     });
     f = nota(ventasHoja, 3, 'Usa las flechas del encabezado para filtrar (por ejemplo, por método o estado). Las ventas reembolsadas aparecen en gris y no suman en el total.', columnasVentas.length);
     const filasVentas = m.detalle.map(r => ({ ...r, id: Number.isFinite(Number(r.id)) ? Number(r.id) : r.id, __estilo: r.reembolsada ? { font: { color: { argb: COLOR.grisClaro }, italic: true } } : {} }));
     tabla(ventasHoja, f + 1, columnasVentas, filasVentas, {
         vacio: 'No hubo ventas en este periodo.',
         totales: m.detalle.length ? {
-            id: 'TOTAL', productos: 'Sin contar las ventas reembolsadas', subtotal: t.subtotal, descuento: t.descuentos, total: t.ventas, costo: t.costo, margen: t.margen
+            id: 'TOTAL', productos: 'Sin contar las ventas reembolsadas', subtotal: t.subtotal, descuento: t.descuentos, total: t.ventas, efectivo: t.efectivo, yape: t.yape, costo: t.costo, margen: t.margen
         } : null
     });
 

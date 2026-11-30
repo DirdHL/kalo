@@ -137,7 +137,14 @@ test('el Excel tiene las hojas, cifras, formatos y enlaces esperados (y se puede
     assert.equal(v101.getCell(2).numFmt, 'dd/mm/yyyy');
     const total = buscarFila(ventasWs, 1, 'TOTAL');
     assert.equal(total.getCell(9).value, 14.5);
-    assert.equal(buscarFila(ventasWs, 1, 103).getCell(12).value, 'Reembolsada');
+    const encabezadoVentas = buscarFila(ventasWs, 1, 'N° venta');
+    assert.deepEqual([encabezadoVentas.getCell(10).value, encabezadoVentas.getCell(11).value], ['Efectivo', 'Yape / Plin']);
+    assert.deepEqual([v101.getCell(10).value, v101.getCell(11).value], [10, 0]);
+    assert.match(v101.getCell(11).numFmt, /"—"/, 'un 0 se ve como raya');
+    const v102 = buscarFila(ventasWs, 1, 102);
+    assert.deepEqual([v102.getCell(10).value, v102.getCell(11).value], [0, 2]);
+    assert.deepEqual([total.getCell(10).value, total.getCell(11).value], [12.5, 2], 'total de efectivo y de Yape / Plin');
+    assert.equal(buscarFila(ventasWs, 1, 103).getCell(14).value, 'Reembolsada');
 
     const perdidas = wb.getWorksheet('Pérdidas y alertas');
     assert.equal(buscarFila(perdidas, 1, 'Mercadería vencida que sigue en stock (a precio de compra)').getCell(4).value, 3.6);
