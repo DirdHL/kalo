@@ -75,7 +75,7 @@ test('cuenta todas las ventas del mes aunque pasen de 1000', async () => {
     assert.equal(t.supabase.calls.filter(c => c.table === 'ventas').length, 3);
 });
 
-test('muestra margen y reembolsos; el gráfico tiene barras de ventas y una línea de margen', async () => {
+test('muestra ganancia y reembolsos; el gráfico tiene barras de ventas y una línea de ganancia', async () => {
     const t = setupStats({ ventas: [
         sale(1, '2026-10-05T15:00:00Z', { total: 10, costo_total: 4, descuento: 2 }),
         sale(2, '2026-10-06T15:00:00Z', { total: 8, costo_total: 3, estado: 'reembolsada' })
@@ -87,7 +87,7 @@ test('muestra margen y reembolsos; el gráfico tiene barras de ventas y una lín
     assert.equal(t.ids.statReembolsos.textContent, 'S/ 8.00');
     assert.equal(t.ids.statReembolsosDetalle.textContent, '1 venta');
     const config = t.charts[0].config;
-    assert.deepEqual(plain(config.data.datasets.map(d => [d.type, d.label])), [['bar', 'Ventas'], ['line', 'Margen']]);
+    assert.deepEqual(plain(config.data.datasets.map(d => [d.type, d.label])), [['bar', 'Ventas'], ['line', 'Ganancia']]);
     assert.equal(config.data.labels.length, 31);
     assert.equal(config.data.labels[0], '1', 'el eje muestra solo el número del día');
     assert.equal(config.data.datasets[0].data[4], 10);
@@ -220,12 +220,12 @@ test('el mes en curso no dibuja los días que faltan y la tabla llega hasta hoy'
     assert.equal(tooltip.callbacks.title([item(4)]), 'Hoy, jueves, 5 de noviembre');
     assert.equal(tooltip.callbacks.title([item(0)]), 'Domingo, 1 de noviembre');
     assert.equal(tooltip.callbacks.label(item(4)), 'Ventas: S/ 12.00');
-    assert.equal(tooltip.callbacks.label(item(4, 1)), 'Margen: S/ 6.00');
+    assert.equal(tooltip.callbacks.label(item(4, 1)), 'Ganancia: S/ 6.00');
     assert.equal(tooltip.callbacks.footer([item(4)]), '2 ventas · Descuentos: S/ 2.00');
     assert.equal(tooltip.callbacks.footer([item(1)]), 'Sin ventas este día');
     assert.equal(tooltip.filter(item(10)), false, 'un día que todavía no llega no muestra montos');
     assert.equal(tooltip.callbacks.title([]), '', 'sin datos (día futuro) no hay recuadro ni error');
-    assert.ok(tooltip.itemSort(item(4), item(4, 1)) < 0, 'en el recuadro, Ventas va antes que Margen');
+    assert.ok(tooltip.itemSort(item(4), item(4, 1)) < 0, 'en el recuadro, Ventas va antes que Ganancia');
     assert.equal(tooltip.callbacks.footer([]), '');
 
     assert.equal(t.ids.statsMonthLabel.textContent, 'Noviembre de 2026 (mes en curso)');
@@ -300,4 +300,16 @@ test('si las ventas no cargan, no queda el gráfico del mes anterior', async () 
     assert.equal(t.ids.statVentas.textContent, 'S/ 0.00');
     assert.equal(t.alerts.length, 1);
     assert.equal(t.ids.statsView.classList.contains('is-loading'), false);
+});
+
+test('Estadísticas dice "Ganancia" (no "Margen") y explica qué es con un ejemplo', () => {
+    const { read } = require('./helpers.cjs');
+    const vista = read('index.html').match(/<div class="glass-card hidden view-panel" id="statsView">[\s\S]*?id="historyView"/)[0];
+    const visible = vista.replace(/<[^>]+>/g, ' ');
+    assert.doesNotMatch(visible, /margen/i, 'la palabra margen no aparece en pantalla');
+    assert.match(vista, /<h3 class="stat-title">Ganancia<\/h3>/);
+    assert.match(vista, /¿Qué es la ganancia\?<\/strong> Es lo que queda de lo vendido después de pagar lo que costó esa mercadería/);
+    assert.match(vista, /compraste a S\/ 1\.20 y vendiste a S\/ 2\.00 te deja S\/ 0\.80/);
+    assert.match(vista, /no se resta el alquiler, los sueldos/);
+    assert.equal((vista.match(/<th>Ganancia<\/th>/g) || []).length, 2, 'tabla de días y top 10');
 });

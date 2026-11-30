@@ -310,9 +310,9 @@
                         <p class="stat-detail" id="statVentasDetalle">0 ventas</p>
                     </div>
                     <div class="stat-card stat-card-margin">
-                        <h3 class="stat-title">Margen</h3>
+                        <h3 class="stat-title">Ganancia</h3>
                         <p class="stat-value" id="statMargen">S/ 0.00</p>
-                        <p class="stat-detail">Ventas − costo de mercadería</p>
+                        <p class="stat-detail">Lo que queda después de pagar la mercadería</p>
                     </div>
                     <div class="stat-card">
                         <h3 class="stat-title">Descuentos</h3>
@@ -325,6 +325,7 @@
                         <p class="stat-detail" id="statReembolsosDetalle">0 ventas</p>
                     </div>
                 </div>
+                <p class="kpi-help" id="gananciaAyuda"><strong>¿Qué es la ganancia?</strong> Es lo que queda de lo vendido después de pagar lo que costó esa mercadería. Ejemplo: una gaseosa que compraste a S/ 1.20 y vendiste a S/ 2.00 te deja S/ 0.80 de ganancia. Todavía no se resta el alquiler, los sueldos, la luz ni otros gastos.</p>
 
                 <section class="chart-card" aria-labelledby="chartTitle">
                     <div class="chart-head">
@@ -334,11 +335,11 @@
                         </div>
                         <ul class="chart-legend">
                             <li><span class="legend-key is-bar" aria-hidden="true"></span><span><strong>Ventas</strong>: lo cobrado ese día</span></li>
-                            <li><span class="legend-key is-line" aria-hidden="true"></span><span><strong>Margen</strong>: ventas − costo de mercadería</span></li>
+                            <li><span class="legend-key is-line" aria-hidden="true"></span><span><strong>Ganancia</strong>: lo que queda después de pagar la mercadería</span></li>
                         </ul>
                     </div>
                     <div class="chart-box">
-                        <canvas id="salesChart" role="img" aria-label="Gráfico de barras con las ventas de cada día del mes y una línea con el margen"></canvas>
+                        <canvas id="salesChart" role="img" aria-label="Gráfico de barras con las ventas de cada día del mes y una línea con la ganancia"></canvas>
                         <p class="chart-empty hidden" id="chartEmpty">No hay ventas en este mes.</p>
                     </div>
                     <details class="chart-table">
@@ -350,7 +351,7 @@
                                         <th>Día</th>
                                         <th>Ventas</th>
                                         <th>N.° de ventas</th>
-                                        <th>Margen</th>
+                                        <th>Ganancia</th>
                                         <th>Descuentos</th>
                                     </tr>
                                 </thead>
@@ -370,7 +371,7 @@
                                 <th>Producto</th>
                                 <th>Unidades</th>
                                 <th>Vendido (antes de descuentos)</th>
-                                <th>Margen</th>
+                                <th>Ganancia</th>
                             </tr>
                         </thead>
                         <tbody id="topProductsList"></tbody>

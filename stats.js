@@ -218,7 +218,7 @@ export function setupStats({ loadChart = cargarChart, loadExcel = cargarExcel, d
         }
     }
 
-    // Barras = ventas de cada día; línea = margen. Mismo eje en soles para los dos.
+    // Barras = ventas de cada día; línea = ganancia (margen: ventas − costo). Mismo eje en soles para los dos.
     // La leyenda está escrita sobre el gráfico (index.html) y no oculta nada al tocarla.
     async function renderChart(dias, mes) {
         const canvas = document.getElementById('salesChart');
@@ -252,7 +252,7 @@ export function setupStats({ loadChart = cargarChart, loadExcel = cargarExcel, d
                         borderRadius: 4, borderSkipped: 'start', maxBarThickness: 24
                     },
                     {
-                        type: 'line', label: 'Margen', order: 1,
+                        type: 'line', label: 'Ganancia', order: 1,
                         data: dias.map(d => (d.futuro ? null : d.margen)),
                         borderColor: COLOR_MARGEN, backgroundColor: COLOR_MARGEN, borderWidth: 2,
                         borderCapStyle: 'round', borderJoinStyle: 'round', tension: 0,

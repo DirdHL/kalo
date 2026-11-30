@@ -210,7 +210,7 @@ export function calcularReporte({ ventas = [], ventasPrevias = [], productos = [
             bajoCosto, sinCosto,
             observacion: bajoCosto ? 'Vendido por debajo de su costo'
                 : sinCosto ? 'Sin precio de compra registrado'
-                    : margenPct < 0.1 ? 'Margen bajo (menos de 10%)' : ''
+                    : margenPct < 0.1 ? 'Ganancia baja (menos de 10%)' : ''
         };
     }).sort((a, b) => b.ventas - a.ventas || b.unidades - a.unidades);
     listaProductos.forEach((p, i) => { p.posicion = i + 1; });
@@ -333,8 +333,8 @@ export function calcularReporte({ ventas = [], ventasPrevias = [], productos = [
         ['Ticket promedio', 'ticket', 'moneda', true, 'Cuánto gasta en promedio cada cliente.'],
         ['Unidades vendidas', 'unidades', 'entero', true, 'Productos entregados (un combo cuenta como uno).'],
         ['Costo de la mercadería', 'costo', 'moneda', null, 'Lo que costó comprar lo que se vendió.'],
-        ['Margen bruto', 'margen', 'moneda', true, 'Ventas menos el costo de la mercadería. No resta alquiler, sueldos ni otros gastos.'],
-        ['Margen bruto (%)', 'margenPct', 'pct', true, 'De cada sol vendido, cuánto es ganancia bruta.'],
+        ['Ganancia', 'margen', 'moneda', true, 'Lo que queda de las ventas después de pagar la mercadería. Todavía no resta alquiler, sueldos ni otros gastos.'],
+        ['Ganancia (%)', 'margenPct', 'pct', true, 'De cada S/ 100 vendidos, cuántos soles son ganancia.'],
         ['Descuentos otorgados', 'descuentos', 'moneda', false, 'Dinero que se dejó de cobrar.'],
         ['Ventas reembolsadas', 'reembolsos', 'moneda', false, 'Dinero devuelto a clientes; el producto volvió al stock.'],
         ['Cobrado en efectivo', 'efectivo', 'moneda', null, 'Debe coincidir con el dinero contado en caja.'],
@@ -361,7 +361,7 @@ export function calcularReporte({ ventas = [], ventasPrevias = [], productos = [
     const topUnidades = [...listaProductos].sort((a, b) => b.unidades - a.unidades)[0];
     if (topUnidades) destacados.push(`Producto más vendido: ${topUnidades.producto} (${topUnidades.unidades} unidades).`);
     const topMargen = [...listaProductos].sort((a, b) => b.margen - a.margen)[0];
-    if (topMargen && topMargen.margen > 0) destacados.push(`Producto que más ganancia dejó: ${topMargen.producto} (${formatMoney(topMargen.margen)} de margen).`);
+    if (topMargen && topMargen.margen > 0) destacados.push(`Producto que más ganancia dejó: ${topMargen.producto} (${formatMoney(topMargen.margen)} de ganancia).`);
     if (multi && listaLocales[0]) destacados.push(`Local con más ventas: ${listaLocales[0].local} (${pctTexto(listaLocales[0].participacion)} del total).`);
     if (perdidas.totalReales > 0) destacados.push(`Pérdidas reales: ${formatMoney(perdidas.totalReales)} (ver la hoja "Pérdidas y alertas").`);
 
@@ -549,7 +549,7 @@ export function construirExcel(ExcelJS, m, graficos = {}) {
     };
     const tarjetas = [
         { titulo: 'Ventas', valor: t.ventas, fmt: FMT.moneda, color: COLOR.teal, detalle: variacionTexto('ventas', true) },
-        { titulo: 'Margen bruto', valor: t.margen, fmt: FMT.moneda, color: COLOR.verdeOk, detalle: { texto: `${pctTexto(t.margenPct)} de las ventas`, color: COLOR.gris } },
+        { titulo: 'Ganancia', valor: t.margen, fmt: FMT.moneda, color: COLOR.verdeOk, detalle: { texto: `${pctTexto(t.margenPct)} de las ventas`, color: COLOR.gris } },
         { titulo: 'Número de ventas', valor: t.cantidad, fmt: FMT.entero, color: COLOR.texto, detalle: variacionTexto('cantidad', true) },
         { titulo: 'Ticket promedio', valor: t.ticket, fmt: FMT.moneda, color: COLOR.texto, detalle: variacionTexto('ticket', true) },
         { titulo: 'Descuentos otorgados', valor: t.descuentos, fmt: FMT.moneda, color: 'FF9A5908', detalle: { texto: `${t.conDescuento} ventas con descuento`, color: COLOR.gris } },
@@ -589,7 +589,7 @@ export function construirExcel(ExcelJS, m, graficos = {}) {
 
     // Gráficos (imágenes)
     const imagenes = [
-        ['serie', m.periodo === 'anio' ? 'Ventas y margen por mes' : 'Ventas y margen por día'],
+        ['serie', m.periodo === 'anio' ? 'Ventas y ganancia por mes' : 'Ventas y ganancia por día'],
         ['top', 'Top 10 productos'], ['pagos', 'Formas de pago'], ['horas', 'Ventas por hora'], ['locales', 'Ventas por local']
     ].filter(([clave]) => graficos[clave]);
     if (imagenes.length) {
@@ -669,9 +669,9 @@ export function construirExcel(ExcelJS, m, graficos = {}) {
     // Contenido
     fila = seccion(resumen, fila, 'Contenido del reporte', 6);
     const contenido = [
-        [nombreSerie, m.periodo === 'anio' ? 'Ventas, costo y margen de cada mes del año.' : 'Ventas, costo y margen de cada día del mes, con efectivo y Yape.'],
-        ['Productos', 'Todos los productos vendidos: unidades, ventas, costo, margen y alertas.'],
-        ['Categorías', 'Ventas y margen agrupados por categoría.'],
+        [nombreSerie, m.periodo === 'anio' ? 'Ventas, costo y ganancia de cada mes del año.' : 'Ventas, costo y ganancia de cada día del mes, con efectivo y Yape.'],
+        ['Productos', 'Todos los productos vendidos: unidades, ventas, costo, ganancia y alertas.'],
+        ['Categorías', 'Ventas y ganancia agrupadas por categoría.'],
         ...(m.multi ? [['Locales', 'Comparación entre los tres locales.']] : []),
         ['Vendedoras', 'Ventas, descuentos y reembolsos por cuenta que cobró.'],
         ['Pérdidas y alertas', 'Ventas bajo costo, mercadería vencida o por vencer, stock bajo.'],
@@ -693,7 +693,7 @@ export function construirExcel(ExcelJS, m, graficos = {}) {
     fila = seccion(resumen, fila + 1, 'Cómo leer este reporte', 6);
     const glosario = [
         'Ventas: lo cobrado a los clientes, ya restados los descuentos. Las ventas reembolsadas no se cuentan.',
-        'Margen bruto: ventas menos lo que costó comprar esa mercadería. Todavía faltaría restar alquiler, sueldos y otros gastos.',
+        'Ganancia: lo que queda de las ventas después de pagar lo que costó esa mercadería. Ejemplo: una gaseosa comprada a S/ 1.20 y vendida a S/ 2.00 deja S/ 0.80. Todavía faltaría restar alquiler, sueldos y otros gastos.',
         'Ticket promedio: lo que gasta en promedio cada cliente (ventas ÷ número de ventas).',
         'Pérdidas reales: productos vendidos por debajo de lo que costaron, más la mercadería vencida que sigue en stock.',
         'Los montos de productos y categorías son antes de los descuentos del ticket; por eso pueden sumar un poco más que las ventas.',
@@ -724,8 +724,8 @@ export function construirExcel(ExcelJS, m, graficos = {}) {
         { titulo: 'Ventas', clave: 'ventas', formato: 'moneda' },
         { titulo: 'Descuentos', clave: 'descuentos', formato: 'moneda' },
         { titulo: 'Costo', clave: 'costo', formato: 'moneda' },
-        { titulo: 'Margen', clave: 'margen', formato: 'moneda' },
-        { titulo: 'Margen %', clave: 'margenPct', formato: 'pct' },
+        { titulo: 'Ganancia', clave: 'margen', formato: 'moneda' },
+        { titulo: 'Ganancia %', clave: 'margenPct', formato: 'pct' },
         { titulo: 'Efectivo', clave: 'efectivo', formato: 'moneda' },
         { titulo: 'Yape / Plin', clave: 'yape', formato: 'moneda' },
         { titulo: 'Reembolsado', clave: 'reembolsos', formato: 'moneda' }
@@ -753,8 +753,8 @@ export function construirExcel(ExcelJS, m, graficos = {}) {
         { titulo: 'Unidades', clave: 'unidades', formato: 'entero' },
         { titulo: 'Vendido', clave: 'ventas', formato: 'moneda' },
         { titulo: 'Costo', clave: 'costo', formato: 'moneda' },
-        { titulo: 'Margen', clave: 'margen', formato: 'moneda', fuente: r => (r.margen < 0 ? { bold: true, color: { argb: COLOR.rojo } } : null) },
-        { titulo: 'Margen %', clave: 'margenPct', formato: 'pct' },
+        { titulo: 'Ganancia', clave: 'margen', formato: 'moneda', fuente: r => (r.margen < 0 ? { bold: true, color: { argb: COLOR.rojo } } : null) },
+        { titulo: 'Ganancia %', clave: 'margenPct', formato: 'pct' },
         { titulo: '% de lo vendido', clave: 'participacion', formato: 'pct' },
         { titulo: 'Observación', clave: 'observacion', ajustar: true, fuente: r => (r.bajoCosto ? { bold: true, color: { argb: COLOR.rojo } } : r.observacion ? { color: { argb: 'FF9A5908' } } : null) }
     ], m.productos, {
@@ -774,8 +774,8 @@ export function construirExcel(ExcelJS, m, graficos = {}) {
         { titulo: 'Unidades', clave: 'unidades', formato: 'entero' },
         { titulo: 'Vendido', clave: 'ventas', formato: 'moneda' },
         { titulo: 'Costo', clave: 'costo', formato: 'moneda' },
-        { titulo: 'Margen', clave: 'margen', formato: 'moneda' },
-        { titulo: 'Margen %', clave: 'margenPct', formato: 'pct' },
+        { titulo: 'Ganancia', clave: 'margen', formato: 'moneda' },
+        { titulo: 'Ganancia %', clave: 'margenPct', formato: 'pct' },
         { titulo: '% de lo vendido', clave: 'participacion', formato: 'pct' }
     ], m.categorias, { barra: 'ventas', vacio: 'No se vendieron productos en este periodo.' });
 
@@ -789,8 +789,8 @@ export function construirExcel(ExcelJS, m, graficos = {}) {
             { titulo: 'Ticket promedio', clave: 'ticket', formato: 'moneda' },
             { titulo: 'Descuentos', clave: 'descuentos', formato: 'moneda' },
             { titulo: 'Costo', clave: 'costo', formato: 'moneda' },
-            { titulo: 'Margen', clave: 'margen', formato: 'moneda' },
-            { titulo: 'Margen %', clave: 'margenPct', formato: 'pct' },
+            { titulo: 'Ganancia', clave: 'margen', formato: 'moneda' },
+            { titulo: 'Ganancia %', clave: 'margenPct', formato: 'pct' },
             { titulo: 'Reembolsos (N°)', clave: 'cantidadReembolsos', formato: 'entero' },
             { titulo: 'Reembolsado', clave: 'reembolsos', formato: 'moneda' },
             { titulo: '% de las ventas', clave: 'participacion', formato: 'pct' }
@@ -849,7 +849,7 @@ export function construirExcel(ExcelJS, m, graficos = {}) {
     f = tabla(perdHoja, f, columnasLote('Venció el', 'Pérdida estimada'), p.vencidos, { filtro: false, congelar: false, vacio: 'No hay mercadería vencida registrada.' });
     f = seccion(perdHoja, f, 'Mercadería que vence en los próximos 30 días', 6);
     f = tabla(perdHoja, f, columnasLote('Vence el', 'Valor en riesgo'), p.porVencer, { filtro: false, congelar: false, vacio: 'Nada vence en los próximos 30 días.' });
-    f = seccion(perdHoja, f, 'Productos vendidos sin precio de compra (su margen no es real)', 6);
+    f = seccion(perdHoja, f, 'Productos vendidos sin precio de compra (su ganancia no es real)', 6);
     f = tabla(perdHoja, f, [
         { titulo: 'Producto', clave: 'producto', ajustar: true },
         { titulo: 'Unidades', clave: 'unidades', formato: 'entero' },
@@ -877,7 +877,7 @@ export function construirExcel(ExcelJS, m, graficos = {}) {
         { titulo: 'Descuento', clave: 'descuento', formato: 'moneda' },
         { titulo: 'Total', clave: 'total', formato: 'moneda' },
         { titulo: 'Costo', clave: 'costo', formato: 'moneda' },
-        { titulo: 'Margen', clave: 'margen', formato: 'moneda' },
+        { titulo: 'Ganancia', clave: 'margen', formato: 'moneda' },
         { titulo: 'Estado', clave: 'estado', fuente: r => (r.reembolsada ? { bold: true, color: { argb: COLOR.rojo } } : { color: { argb: COLOR.verdeOk } }) }
     ];
     const ventasHoja = hoja('Ventas', {
@@ -927,8 +927,8 @@ export function construirExcel(ExcelJS, m, graficos = {}) {
         { titulo: 'Alerta', clave: 'alerta', formato: 'entero' },
         { titulo: 'Precio compra', clave: 'precioCompra', formato: 'moneda' },
         { titulo: 'Precio venta', clave: 'precioVenta', formato: 'moneda' },
-        { titulo: 'Margen unitario', clave: 'margenUnit', formato: 'moneda', fuente: r => (r.margenUnit < 0 ? { bold: true, color: { argb: COLOR.rojo } } : null) },
-        { titulo: 'Margen %', clave: 'margenPct', formato: 'pct' },
+        { titulo: 'Ganancia por unidad', clave: 'margenUnit', formato: 'moneda', fuente: r => (r.margenUnit < 0 ? { bold: true, color: { argb: COLOR.rojo } } : null) },
+        { titulo: 'Ganancia %', clave: 'margenPct', formato: 'pct' },
         { titulo: 'Valor a costo', clave: 'valorCosto', formato: 'moneda' },
         { titulo: 'Valor a precio de venta', clave: 'valorVenta', formato: 'moneda' },
         { titulo: 'Estado', clave: 'estado', fuente: r => ({ bold: r.estado !== 'Normal', color: { argb: r.estado === 'Sin stock' ? COLOR.rojo : r.estado === 'Stock bajo' ? 'FF9A5908' : r.estado === 'Normal' ? COLOR.verdeOk : COLOR.gris } }) },
@@ -983,13 +983,13 @@ export function graficosReporte(Chart, m, crearCanvas) {
     };
 
     if (m.serie.some(r => r.ventas > 0)) {
-        dibujar('serie', m.periodo === 'anio' ? 'Ventas y margen por mes' : 'Ventas y margen por día', {
+        dibujar('serie', m.periodo === 'anio' ? 'Ventas y ganancia por mes' : 'Ventas y ganancia por día', {
             type: 'bar',
             data: {
                 labels: m.serie.map(r => r.corta),
                 datasets: [
                     { type: 'bar', label: 'Ventas', data: m.serie.map(r => (r.futuro ? null : r.ventas)), backgroundColor: '#06615b', borderRadius: 4, order: 2 },
-                    { type: 'line', label: 'Margen', data: m.serie.map(r => (r.futuro ? null : r.margen)), borderColor: '#e0962e', backgroundColor: '#f2b65f', borderWidth: 4, pointRadius: 5, tension: 0.3, order: 1 }
+                    { type: 'line', label: 'Ganancia', data: m.serie.map(r => (r.futuro ? null : r.margen)), borderColor: '#e0962e', backgroundColor: '#f2b65f', borderWidth: 4, pointRadius: 5, tension: 0.3, order: 1 }
                 ]
             },
             options: { scales: ejes() }
@@ -1044,7 +1044,7 @@ export function graficosReporte(Chart, m, crearCanvas) {
                 labels: m.locales.map(l => l.local),
                 datasets: [
                     { label: 'Ventas', data: m.locales.map(l => l.ventas), backgroundColor: '#06615b', borderRadius: 4 },
-                    { label: 'Margen', data: m.locales.map(l => l.margen), backgroundColor: '#f2b65f', borderRadius: 4 }
+                    { label: 'Ganancia', data: m.locales.map(l => l.margen), backgroundColor: '#f2b65f', borderRadius: 4 }
                 ]
             },
             options: { scales: ejes() }
