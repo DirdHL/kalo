@@ -7,6 +7,8 @@ import { calcularReporteDia, construirExcelDia, construirPdfDia, nombreArchivoDi
 // Una sola consulta por día: la tabla y el cierre de caja salen de las mismas ventas.
 const COLUMNAS_TABLA = 10;
 const NOMBRE_METODO = { Efectivo: 'Efectivo', Yape: 'Yape / Plin', Ambos: 'Efectivo + Yape / Plin' };
+// El reporte del día (solo admin) necesita además el costo de cada venta y de cada producto.
+const COLUMNAS_REPORTE_DIA = 'id, fecha, local, total, descuento, costo_total, efectivo, yape, metodo_pago, estado, detalles, creado_por_email, motivo_reembolso, venta_items(producto_id, nombre, cantidad, precio_unitario, costo_unitario)';
 const COLUMNAS_HISTORIAL = 'id, fecha, local, total, descuento, efectivo, yape, metodo_pago, estado, detalles, creado_por_email, reembolsado_por_email, reembolsado_en, motivo_reembolso';
 
 const cargarExcel = () => import('exceljs');
@@ -29,8 +31,6 @@ export function setupHistory({ onStockChanged, loadExcel = cargarExcel, descarga
     const pdfDayBtn = document.getElementById('pdfDayBtn');
     const excelDayBtn = document.getElementById('excelDayBtn');
     let ventasCargadas = [];
-    let diaCargado = null; // día cuyas ventas están en ventasCargadas (null si no se pudieron leer)
-    let soloCierre = false; // vendedora en un día anterior sin ventas_del_dia: solo hay totales
     let refundInProgress = false;
     let cargaActual = 0;
 
@@ -165,8 +165,6 @@ export function setupHistory({ onStockChanged, loadExcel = cargarExcel, descarga
         const range = dayRange(dia);
         const carga = ++cargaActual;
         aplicarModo(dia);
-        diaCargado = null;
-        soloCierre = false;
         ventasList.innerHTML = `<tr><td colspan="${COLUMNAS_TABLA}" class="table-message">Cargando...</td></tr>`;
         if (cierreResumen) cierreResumen.innerHTML = '<p class="muted">Calculando…</p>';
         try {
@@ -189,7 +187,6 @@ export function setupHistory({ onStockChanged, loadExcel = cargarExcel, descarga
             }
             if (carga !== cargaActual) return; // ya se pidió otro día
             ventasCargadas = ventas;
-            diaCargado = dia;
             renderCierre(resumirVentas(ventas));
             renderVentas(dia);
         } catch (error) {
@@ -204,7 +201,6 @@ export function setupHistory({ onStockChanged, loadExcel = cargarExcel, descarga
     // Vendedora en un día anterior sin la función ventas_del_dia: solo el cierre (totales).
     async function cargarCierreAnterior(dia, carga) {
         ventasCargadas = [];
-        soloCierre = true;
         const { data, error } = await supabase.rpc('cierre_de_caja', { p_local: state.currentLocal, p_dia: dia });
         if (carga !== cargaActual) return;
         if (error) throw error;
@@ -224,7 +220,7 @@ export function setupHistory({ onStockChanged, loadExcel = cargarExcel, descarga
     refreshHistoryBtn?.addEventListener('click', () => loadHistory());
 
     // --- REPORTE DEL DÍA (PDF y Excel, solo admin) ---
-    // Vuelve a leer las ventas del día elegido y el inventario, para que el stock sea el de ahora.
+    // Lee las ventas del día elegido con sus costos y vuelve a leer el inventario (stock de ahora).
     let preparando = false;
     async function prepararReporteDia(boton, textoListo) {
         if (preparando || !state.currentLocal || esVendedora()) return null;
@@ -234,13 +230,18 @@ export function setupHistory({ onStockChanged, loadExcel = cargarExcel, descarga
         if (etiqueta) etiqueta.textContent = 'Preparando…';
         try {
             const dia = diaElegido();
-            await loadHistory();
-            if (diaCargado !== dia && soloCierre) {
-                await customAlert('Para sacar el reporte de un día anterior falta una actualización de la base de datos (avísale al administrador).', 'Falta una actualización', 'ℹ️');
-                return null;
-            }
-            if (diaCargado !== dia) {
-                await customAlert('No se pudieron leer las ventas de ese día. Revisa el internet e inténtalo otra vez.', 'No se pudo preparar el reporte', '⚠️');
+            const local = state.currentLocal;
+            const range = dayRange(dia);
+            let ventas;
+            try {
+                ventas = await fetchAll(() => supabase.from('ventas').select(COLUMNAS_REPORTE_DIA)
+                    .eq('local', local)
+                    .gte('fecha', range.start.toISOString())
+                    .lt('fecha', range.end.toISOString())
+                    .order('fecha').order('id'));
+            } catch (error) {
+                console.error('Error al leer las ventas del reporte:', error);
+                await customAlert('No se pudieron leer las ventas de ese día: ' + describeError(error), 'No se pudo preparar el reporte', '⚠️');
                 return null;
             }
             let stockAlDia = true;
@@ -251,8 +252,8 @@ export function setupHistory({ onStockChanged, loadExcel = cargarExcel, descarga
             }
             if (!stockAlDia) showToast('No se pudo actualizar el stock; el reporte usa el último que se cargó.', 'warning', 6000);
             return calcularReporteDia({
-                ventas: ventasCargadas, productos: state.globalProducts, combos: state.combos,
-                local: state.currentLocal, dia, ahora: ahora()
+                ventas, productos: state.globalProducts, combos: state.combos,
+                local, dia, ahora: ahora()
             });
         } finally {
             preparando = false;

@@ -1,6 +1,6 @@
 // Reporte de las ventas de UN día de un local: qué se vendió (cada producto con su
 // cantidad y el stock que queda), el cierre de caja y cada venta. Sale en Excel o en
-// PDF; los dos se descargan directo. Solo para el admin. No lleva costos ni ganancias.
+// PDF; los dos se descargan directo. Solo para el admin, por eso incluye la ganancia.
 import { localPorId } from "./constants.js";
 import { COLOR } from "./reporte.js";
 import { formatMoney, roundMoney, resumirVentas, montosDeVenta, esVentaPNP, nombreCorto, parseLocalDate } from "./utils.js";
@@ -33,20 +33,35 @@ export function stockActual(producto, productosPorId, combos) {
     return alcanza;
 }
 
-// ventas: las del día (como las carga Historial). productos/combos: el inventario actual del local.
+// Productos de una venta con su costo: de venta_items (guarda el costo de ese momento) o,
+// en ventas antiguas sin esa tabla, de detalles (sin costo).
+function itemsDeVenta(venta) {
+    const limpiarId = id => (id === null || id === undefined ? null : String(id));
+    if (Array.isArray(venta.venta_items) && venta.venta_items.length) {
+        return venta.venta_items.map(item => ({
+            id: limpiarId(item.producto_id), nombre: limpiarNombre(item.nombre), cantidad: Number(item.cantidad) || 0,
+            precio: Number(item.precio_unitario) || 0, costo: Number(item.costo_unitario) || 0
+        }));
+    }
+    return (Array.isArray(venta.detalles) ? venta.detalles : []).map(item => ({
+        id: limpiarId(item?.id), nombre: limpiarNombre(item?.nombre), cantidad: Number(item?.qty) || 0,
+        precio: Number(item?.precio_venta) || 0, costo: Number(item?.precio_compra) || 0
+    }));
+}
+
+// ventas: las del día con costo_total y venta_items. productos/combos: el inventario actual del local.
 export function calcularReporteDia({ ventas = [], productos = [], combos = new Map(), local, dia, ahora = new Date() }) {
     const productosPorId = new Map((productos || []).map(p => [String(p.id), p]));
     const vendidos = new Map();
     for (const venta of ventas) {
-        if (venta.estado === 'reembolsada' || !Array.isArray(venta.detalles)) continue; // se devolvió: no cuenta
-        for (const item of venta.detalles) {
-            const qty = Number(item?.qty) || 0;
-            if (qty <= 0) continue;
-            const id = item.id === null || item.id === undefined ? null : String(item.id);
-            const clave = id ? `id:${id}` : `nombre:${limpiarNombre(item.nombre).toLowerCase()}`;
-            const fila = vendidos.get(clave) || { id, producto: limpiarNombre(item.nombre), cantidad: 0, vendido: 0 };
-            fila.cantidad += qty;
-            fila.vendido += qty * (Number(item.precio_venta) || 0);
+        if (venta.estado === 'reembolsada') continue; // se devolvió: no cuenta
+        for (const item of itemsDeVenta(venta)) {
+            if (item.cantidad <= 0) continue;
+            const clave = item.id ? `id:${item.id}` : `nombre:${item.nombre.toLowerCase()}`;
+            const fila = vendidos.get(clave) || { id: item.id, producto: item.nombre, cantidad: 0, vendido: 0, costo: 0 };
+            fila.cantidad += item.cantidad;
+            fila.vendido += item.cantidad * item.precio;
+            fila.costo += item.cantidad * item.costo;
             vendidos.set(clave, fila);
         }
     }
@@ -56,6 +71,7 @@ export function calcularReporteDia({ ventas = [], productos = [], combos = new M
             producto: actual ? limpiarNombre(actual.nombre) : fila.producto,
             cantidad: fila.cantidad,
             vendido: roundMoney(fila.vendido),
+            ganancia: roundMoney(fila.vendido - fila.costo),
             stock: stockActual(actual, productosPorId, combos)
         };
     }).sort((a, b) => b.cantidad - a.cantidad || compararNombres(a.producto, b.producto));
@@ -73,6 +89,8 @@ export function calcularReporteDia({ ventas = [], productos = [], combos = new M
                 yape, efectivo,
                 total: roundMoney(Number(venta.total) || 0),
                 descuento: roundMoney(Number(venta.descuento) || 0),
+                // Lo cobrado menos lo que costó la mercadería; una reembolsada no deja ganancia.
+                ganancia: reembolsada ? null : roundMoney((Number(venta.total) || 0) - (Number(venta.costo_total) || 0)),
                 atendio: nombreCorto(venta.creado_por_email) || '—',
                 estado: reembolsada ? 'Reembolsada' : 'Completada',
                 reembolsada,
@@ -88,6 +106,8 @@ export function calcularReporteDia({ ventas = [], productos = [], combos = new M
         generado: `${ahora.toLocaleDateString('es-PE', { day: 'numeric', month: 'long', year: 'numeric' })}, ${hora(ahora)}`,
         resumen: resumirVentas(ventas),
         unidades: filasProductos.reduce((suma, fila) => suma + fila.cantidad, 0),
+        vendidoProductos: roundMoney(filasProductos.reduce((suma, fila) => suma + fila.vendido, 0)),
+        gananciaProductos: roundMoney(filasProductos.reduce((suma, fila) => suma + fila.ganancia, 0)),
         productos: filasProductos,
         ventas: filasVentas
     };
@@ -104,6 +124,7 @@ function tarjetasCierre(r) {
         ['Efectivo', formatMoney(r.efectivo), 'Debe coincidir con la caja'],
         ['Yape / Plin', formatMoney(r.yape), ''],
         ['Total cobrado', formatMoney(roundMoney(r.efectivo + r.yape)), 'Efectivo + Yape / Plin'],
+        ['Ganancia', formatMoney(r.margen), 'Cobrado menos costo'],
         ['Descuentos', formatMoney(r.descuentos), ''],
         ['Reembolsos', String(r.cantidadReembolsos), formatMoney(r.reembolsos)]
     ];
@@ -118,7 +139,7 @@ const RGB = {
     verdeOk: [8, 127, 102], verdeOkClaro: [230, 244, 239], texto: [24, 44, 41], blanco: [255, 255, 255]
 };
 // Las fuentes del PDF no traen los espacios especiales que usa la hora ("p. m.").
-const pdfTexto = valor => String(valor ?? '').replace(/[   ]/g, ' ');
+const pdfTexto = valor => String(valor ?? '').replace(/[\u00a0\u202f\u2007]/g, ' ');
 const montoORaya = valor => (valor > 0 ? formatMoney(valor) : '—');
 
 export function nombrePdfDia(m) {
@@ -148,19 +169,24 @@ export function construirPdfDia(jsPDF, autoTable, m) {
 
     // Cierre de caja: 6 tarjetas en una fila
     const tarjetas = tarjetasCierre(m.resumen);
-    const gap = 2.5;
+    const gap = 2;
+    const colorTarjeta = (titulo, valor) => (titulo === 'Ganancia' && valor.includes('-') ? RGB.rojo
+        : titulo === 'Total cobrado' || titulo === 'Ganancia' ? RGB.verdeOk : RGB.texto);
     const anchoTarjeta = (util - gap * (tarjetas.length - 1)) / tarjetas.length;
     const yT = M + 23;
     tarjetas.forEach(([titulo, valor, detalle], i) => {
         const x = M + i * (anchoTarjeta + gap);
-        const total = titulo === 'Total cobrado';
+        const total = titulo === 'Total cobrado' || titulo === 'Ganancia';
         doc.setFillColor(...(total ? RGB.verdeOkClaro : RGB.crema));
         doc.setDrawColor(...RGB.borde);
         doc.setLineWidth(0.2);
         doc.roundedRect(x, yT, anchoTarjeta, 19, 1.5, 1.5, 'FD');
         fuente('normal', 7.5, RGB.gris);
         doc.text(pdfTexto(titulo), x + 2.5, yT + 4.5);
-        fuente('bold', 11.5, total ? RGB.verdeOk : RGB.texto);
+        // El monto se achica si no entra en la tarjeta.
+        let tamano = 11.5;
+        fuente('bold', tamano, colorTarjeta(titulo, valor));
+        while (tamano > 7 && doc.getTextWidth(pdfTexto(valor)) > anchoTarjeta - 4) doc.setFontSize(tamano -= 0.5);
         doc.text(pdfTexto(valor), x + 2.5, yT + 10.5);
         if (detalle) {
             fuente('normal', 6.5, RGB.gris);
@@ -198,19 +224,25 @@ export function construirPdfDia(jsPDF, autoTable, m) {
     autoTable(doc, {
         ...estiloTabla,
         startY: y + 4,
-        head: [['Producto', { content: 'Cantidad', styles: derecha }, { content: 'Vendido', styles: derecha }, { content: 'Stock ahora', styles: derecha }]],
+        head: [['Producto', { content: 'Cantidad', styles: derecha }, { content: 'Vendido', styles: derecha },
+            { content: 'Ganancia', styles: derecha }, { content: 'Stock ahora', styles: derecha }]],
         body: m.productos.length
-            ? m.productos.map(p => [pdfTexto(p.producto), String(p.cantidad), formatMoney(p.vendido), p.stock === null ? '—' : String(p.stock)])
-            : vacio('No se vendió ningún producto este día.', 4),
+            ? m.productos.map(p => [pdfTexto(p.producto), String(p.cantidad), formatMoney(p.vendido), formatMoney(p.ganancia), p.stock === null ? '—' : String(p.stock)])
+            : vacio('No se vendió ningún producto este día.', 5),
         foot: m.productos.length
-            ? [['Total', String(m.unidades), formatMoney(roundMoney(m.productos.reduce((s, p) => s + p.vendido, 0))), '']]
+            ? [['Total', String(m.unidades), formatMoney(m.vendidoProductos), formatMoney(m.gananciaProductos), '']]
             : undefined,
         footStyles: { fillColor: RGB.tealClaro, textColor: RGB.texto, fontStyle: 'bold' },
         showFoot: 'lastPage',
-        columnStyles: { 1: { halign: 'right', cellWidth: 24, fontStyle: 'bold' }, 2: { halign: 'right', cellWidth: 28 }, 3: { halign: 'right', cellWidth: 26 } },
+        columnStyles: {
+            1: { halign: 'right', cellWidth: 22, fontStyle: 'bold' }, 2: { halign: 'right', cellWidth: 26 },
+            3: { halign: 'right', cellWidth: 26, textColor: RGB.verdeOk }, 4: { halign: 'right', cellWidth: 24 }
+        },
         didParseCell(data) {
             if (data.section === 'foot' && data.column.index > 0) data.cell.styles.halign = 'right';
-            if (data.section === 'body' && data.column.index === 3 && m.productos[data.row.index]?.stock === 0) {
+            const producto = data.section === 'body' ? m.productos[data.row.index] : null;
+            if (!producto) return;
+            if ((data.column.index === 4 && producto.stock === 0) || (data.column.index === 3 && producto.ganancia < 0)) {
                 data.cell.styles.textColor = RGB.rojo;
                 data.cell.styles.fontStyle = 'bold';
             }
@@ -218,7 +250,7 @@ export function construirPdfDia(jsPDF, autoTable, m) {
     });
     y = doc.lastAutoTable.finalY + 4;
     fuente('normal', 7.5, RGB.gris);
-    doc.text('"Vendido" es el precio de lista, antes de descuentos. "Stock ahora" es lo que quedaba al descargar este PDF.', M, y);
+    doc.text('Vendido y Ganancia por producto: a precio de lista, antes de descuentos. "Stock ahora": lo que quedaba al descargar este PDF.', M, y);
 
     // Detalle de cada venta
     y += 10;
@@ -232,23 +264,28 @@ export function construirPdfDia(jsPDF, autoTable, m) {
         startY: y + 4,
         styles: { ...estiloTabla.styles, fontSize: 7.5, cellPadding: 1.4 },
         head: [['Hora', 'Método', 'Productos', { content: 'Yape / Plin', styles: derecha }, { content: 'Efectivo', styles: derecha },
-            { content: 'Total', styles: derecha }, { content: 'Desc.', styles: derecha }, 'Atendió', 'Estado']],
+            { content: 'Total', styles: derecha }, { content: 'Desc.', styles: derecha }, { content: 'Ganancia', styles: derecha }, 'Atendió', 'Estado']],
         body: m.ventas.length
             ? m.ventas.map(v => [pdfTexto(v.hora), pdfTexto(v.metodo), pdfTexto(v.productos), montoORaya(v.yape), montoORaya(v.efectivo),
-                formatMoney(v.total), montoORaya(v.descuento), pdfTexto(v.atendio), pdfTexto(v.motivo ? `${v.estado}: ${v.motivo}` : v.estado)])
-            : vacio('No hubo ventas este día.', 9),
+                formatMoney(v.total), montoORaya(v.descuento), v.ganancia === null ? '—' : formatMoney(v.ganancia),
+                pdfTexto(v.atendio), pdfTexto(v.motivo ? `${v.estado}\n${v.motivo}` : v.estado)])
+            : vacio('No hubo ventas este día.', 10),
         columnStyles: {
-            0: { cellWidth: 17 }, 1: { cellWidth: 21 }, 3: { halign: 'right', cellWidth: 16 }, 4: { halign: 'right', cellWidth: 16 },
-            5: { halign: 'right', cellWidth: 16, fontStyle: 'bold' }, 6: { halign: 'right', cellWidth: 13 }, 7: { cellWidth: 21 }, 8: { cellWidth: 21 }
+            0: { cellWidth: 17, overflow: 'visible' }, 1: { cellWidth: 19 }, 3: { halign: 'right', cellWidth: 15 }, 4: { halign: 'right', cellWidth: 15 },
+            5: { halign: 'right', cellWidth: 15, fontStyle: 'bold' }, 6: { halign: 'right', cellWidth: 12 },
+            7: { halign: 'right', cellWidth: 15, textColor: RGB.verdeOk }, 8: { cellWidth: 20 }, 9: { cellWidth: 20 }
         },
         didParseCell(data) {
             const venta = data.section === 'body' ? m.ventas[data.row.index] : null;
             if (!venta) return;
             if (venta.reembolsada) {
                 data.cell.styles.fillColor = RGB.rojoClaro;
-                data.cell.styles.textColor = data.column.index === 8 ? RGB.rojo : RGB.gris;
-            } else if (data.column.index === 8) {
+                data.cell.styles.textColor = data.column.index === 9 ? RGB.rojo : RGB.gris;
+            } else if (data.column.index === 9) {
                 data.cell.styles.textColor = RGB.verdeOk;
+            } else if (data.column.index === 7 && venta.ganancia < 0) {
+                data.cell.styles.textColor = RGB.rojo;
+                data.cell.styles.fontStyle = 'bold';
             }
         }
     });
@@ -335,11 +372,11 @@ export function construirExcelDia(ExcelJS, m) {
     // Hoja 1: cierre de caja (un dato por fila) + productos vendidos con su stock.
     const tarjetas = tarjetasCierre(m.resumen);
     const FILA_PRODUCTOS = 4 + tarjetas.length + 1;
-    const ws = hoja(wb, 'Resumen del día', m, [44, 16, 16, 16], FILA_PRODUCTOS, false);
+    const ws = hoja(wb, 'Resumen del día', m, [44, 14, 16, 16, 14], FILA_PRODUCTOS, false);
     ws.getRow(3).height = 8;
     tarjetas.forEach(([titulo, valor, detalle], i) => {
         const fila = 4 + i;
-        const total = titulo === 'Total cobrado';
+        const total = titulo === 'Total cobrado' || titulo === 'Ganancia';
         const fondo = total ? COLOR.verdeOkClaro : COLOR.crema;
         const t = ws.getCell(fila, 1);
         t.value = titulo;
@@ -347,9 +384,9 @@ export function construirExcelDia(ExcelJS, m) {
         t.alignment = { vertical: 'middle', indent: 1 };
         const v = ws.getCell(fila, 2);
         v.value = valor;
-        v.font = fuente({ size: 13, bold: true, color: { argb: total ? COLOR.verdeOk : COLOR.texto } });
+        v.font = fuente({ size: 13, bold: true, color: { argb: valor.includes('-') ? COLOR.rojo : total ? COLOR.verdeOk : COLOR.texto } });
         v.alignment = { vertical: 'middle', horizontal: 'right' };
-        ws.mergeCells(fila, 3, fila, 4);
+        ws.mergeCells(fila, 3, fila, 5);
         const d = ws.getCell(fila, 3);
         d.value = detalle;
         d.font = fuente({ size: 9, italic: true, color: { argb: COLOR.gris } });
@@ -361,9 +398,9 @@ export function construirExcelDia(ExcelJS, m) {
         ws.getRow(fila).height = 22;
     });
     ws.getRow(FILA_PRODUCTOS - 1).height = 12;
-    encabezado(ws, FILA_PRODUCTOS, ['Producto vendido', 'Cantidad', 'Vendido', 'Stock ahora'], [1, 2, 3]);
+    encabezado(ws, FILA_PRODUCTOS, ['Producto vendido', 'Cantidad', 'Vendido', 'Ganancia', 'Stock ahora'], [1, 2, 3, 4]);
     if (!m.productos.length) {
-        ws.mergeCells(FILA_PRODUCTOS + 1, 1, FILA_PRODUCTOS + 1, 4);
+        ws.mergeCells(FILA_PRODUCTOS + 1, 1, FILA_PRODUCTOS + 1, 5);
         celda(ws.getCell(FILA_PRODUCTOS + 1, 1), 'No se vendió ningún producto este día.', { color: COLOR.gris });
     }
     m.productos.forEach((p, idx) => {
@@ -373,7 +410,8 @@ export function construirExcelDia(ExcelJS, m) {
         celda(r.getCell(1), p.producto, { fondo });
         celda(r.getCell(2), p.cantidad, { numFmt: '#,##0', negrita: true, centro: true, fondo });
         celda(r.getCell(3), p.vendido, { numFmt: MONEDA, fondo });
-        celda(r.getCell(4), p.stock === null ? '—' : p.stock, {
+        celda(r.getCell(4), p.ganancia, { numFmt: MONEDA, fondo, negrita: p.ganancia < 0, color: p.ganancia < 0 ? COLOR.rojo : COLOR.verdeOk });
+        celda(r.getCell(5), p.stock === null ? '—' : p.stock, {
             numFmt: p.stock === null ? undefined : '#,##0', centro: true, negrita: p.stock === 0,
             fondo: p.stock === 0 ? COLOR.rojoClaro : fondo, color: p.stock === 0 ? COLOR.rojo : p.stock === null ? COLOR.grisClaro : null
         });
@@ -383,12 +421,13 @@ export function construirExcelDia(ExcelJS, m) {
         const total = ws.getRow(fin + 1);
         celda(total.getCell(1), 'Total', { negrita: true, fondo: COLOR.tealClaro });
         celda(total.getCell(2), m.unidades, { numFmt: '#,##0', negrita: true, centro: true, fondo: COLOR.tealClaro });
-        celda(total.getCell(3), roundMoney(m.productos.reduce((s, p) => s + p.vendido, 0)), { numFmt: MONEDA, negrita: true, fondo: COLOR.tealClaro });
-        celda(total.getCell(4), '', { fondo: COLOR.tealClaro });
+        celda(total.getCell(3), m.vendidoProductos, { numFmt: MONEDA, negrita: true, fondo: COLOR.tealClaro });
+        celda(total.getCell(4), m.gananciaProductos, { numFmt: MONEDA, negrita: true, fondo: COLOR.tealClaro });
+        celda(total.getCell(5), '', { fondo: COLOR.tealClaro });
         total.height = 22;
-        ws.mergeCells(fin + 3, 1, fin + 3, 4);
+        ws.mergeCells(fin + 3, 1, fin + 3, 5);
         const nota = ws.getCell(fin + 3, 1);
-        nota.value = '"Vendido" es el precio de lista, antes de descuentos. "Stock ahora" es lo que quedaba al descargar este archivo.';
+        nota.value = 'Vendido y Ganancia por producto: a precio de lista, antes de descuentos. "Stock ahora": lo que quedaba al descargar este archivo.';
         nota.font = fuente({ size: 9, italic: true, color: { argb: COLOR.gris } });
         nota.alignment = { wrapText: true };
         ws.getRow(fin + 3).height = 28;
@@ -396,11 +435,11 @@ export function construirExcelDia(ExcelJS, m) {
 
     // Hoja 2: cada venta.
     const FILA_VENTAS = 4;
-    const wv = hoja(wb, 'Cada venta', m, [12, 22, 52, 13, 13, 13, 12, 16, 18], FILA_VENTAS, true);
+    const wv = hoja(wb, 'Cada venta', m, [12, 22, 52, 13, 13, 13, 12, 13, 16, 18], FILA_VENTAS, true);
     wv.getRow(3).height = 8;
-    encabezado(wv, FILA_VENTAS, ['Hora', 'Método', 'Productos', 'Yape / Plin', 'Efectivo', 'Total', 'Descuento', 'Atendió', 'Estado'], [0, 3, 4, 5, 6]);
+    encabezado(wv, FILA_VENTAS, ['Hora', 'Método', 'Productos', 'Yape / Plin', 'Efectivo', 'Total', 'Descuento', 'Ganancia', 'Atendió', 'Estado'], [0, 3, 4, 5, 6, 7]);
     if (!m.ventas.length) {
-        wv.mergeCells(FILA_VENTAS + 1, 1, FILA_VENTAS + 1, 9);
+        wv.mergeCells(FILA_VENTAS + 1, 1, FILA_VENTAS + 1, 10);
         celda(wv.getCell(FILA_VENTAS + 1, 1), 'No hubo ventas este día.', { color: COLOR.gris });
     }
     m.ventas.forEach((v, idx) => {
@@ -414,11 +453,15 @@ export function construirExcelDia(ExcelJS, m) {
         celda(r.getCell(5), v.efectivo, { numFmt: MONEDA_O_RAYA, fondo, color: gris });
         celda(r.getCell(6), v.total, { numFmt: MONEDA, negrita: true, fondo, color: gris });
         celda(r.getCell(7), v.descuento, { numFmt: MONEDA_O_RAYA, fondo, color: gris });
-        celda(r.getCell(8), v.atendio, { fondo, color: gris });
-        celda(r.getCell(9), v.motivo ? `${v.estado}: ${v.motivo}` : v.estado, { fondo, color: v.reembolsada ? COLOR.rojo : COLOR.verdeOk, ajustar: true });
+        celda(r.getCell(8), v.ganancia === null ? '—' : v.ganancia, {
+            numFmt: v.ganancia === null ? undefined : MONEDA, centro: v.ganancia === null, fondo,
+            negrita: v.ganancia < 0, color: gris || (v.ganancia < 0 ? COLOR.rojo : COLOR.verdeOk)
+        });
+        celda(r.getCell(9), v.atendio, { fondo, color: gris });
+        celda(r.getCell(10), v.motivo ? `${v.estado}: ${v.motivo}` : v.estado, { fondo, color: v.reembolsada ? COLOR.rojo : COLOR.verdeOk, ajustar: true });
     });
     if (m.ventas.length) {
-        wv.autoFilter = { from: { row: FILA_VENTAS, column: 1 }, to: { row: FILA_VENTAS + m.ventas.length, column: 9 } };
+        wv.autoFilter = { from: { row: FILA_VENTAS, column: 1 }, to: { row: FILA_VENTAS + m.ventas.length, column: 10 } };
     }
     return wb;
 }
