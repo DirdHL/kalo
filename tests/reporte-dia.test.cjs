@@ -1,10 +1,12 @@
 // Reporte del día (Historial): productos vendidos con su stock, cierre de caja y cada venta,
-// en Excel (se escribe y se vuelve a leer con ExcelJS) y en la hoja para imprimir / PDF.
+// en Excel (se relee con ExcelJS) y en PDF (jsPDF). Solo para el admin.
 process.env.TZ = 'America/Lima';
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const ExcelJS = require('exceljs');
-const { loadModule, utils, constants, plain, element, elements, fakeDocument, fakeSupabase, rendered } = require('./helpers.cjs');
+const { jsPDF } = require('jspdf');
+const { autoTable } = require('jspdf-autotable');
+const { loadModule, utils, constants, plain, elements, fakeDocument, fakeSupabase } = require('./helpers.cjs');
 
 const { exports: reporte } = loadModule('reporte.js', { ...utils(), ...constants(), Date });
 const deps = { ...utils(), ...constants(), COLOR: reporte.COLOR, Date };
@@ -73,21 +75,27 @@ test('día sin ventas', () => {
     assert.equal(m.productos.length, 0);
     assert.equal(m.ventas.length, 0);
     assert.equal(rd.nombreArchivoDia(m), 'Kalo_Ventas_Los-Pinos_2026-11-29.xlsx');
-    assert.match(rd.htmlReporteDia(m), /No se vendió ningún producto este día/);
-    assert.match(rd.htmlReporteDia(m), /No hubo ventas este día/);
+    assert.equal(rd.nombrePdfDia(m), 'Kalo_Ventas_Los-Pinos_2026-11-29.pdf');
+    const texto = textoPdf(rd.construirPdfDia(jsPDF, autoTable, m));
+    assert.match(texto, /No se vendió ningún producto este día/);
+    assert.match(texto, /No hubo ventas este día/);
 });
 
-test('la hoja para imprimir escapa los datos y muestra cierre, productos y ventas', () => {
-    const html = rd.htmlReporteDia(modelo());
-    assert.equal(html.includes('<img src=x'), false);
-    assert.equal(html.includes('<b>doble'), false);
-    assert.match(html, /&lt;img src=x&gt;/);
-    assert.match(html, /Ventas del día · Las Brisas/);
-    assert.match(html, /Total cobrado<\/span><strong>S\/ 9\.00/);
-    assert.match(html, /<td class="rd-num rd-agotado">0<\/td>/, 'agotado en rojo');
-    assert.match(html, /class="rd-reembolsada"/);
-    assert.equal((html.match(/<tr/g) || []).length, 2 + 4 + 1 + 4, 'encabezados + 4 productos + total + 4 ventas');
-    assert.match(html, /<tr class="rd-total"><td>Total<\/td><td class="rd-num">8<\/td><td class="rd-num">S\/ 16\.00/);
+// Texto del PDF (jsPDF no comprime por defecto: los textos se leen tal cual).
+function textoPdf(doc) {
+    return Buffer.from(doc.output('arraybuffer')).toString('latin1');
+}
+
+test('PDF: cierre, productos con stock, cada venta y pie con páginas', () => {
+    const doc = rd.construirPdfDia(jsPDF, autoTable, modelo());
+    const bytes = Buffer.from(doc.output('arraybuffer'));
+    assert.equal(bytes.subarray(0, 5).toString(), '%PDF-');
+    const texto = textoPdf(doc);
+    for (const frase of ['Productos vendidos', 'Detalle de cada venta', 'Total cobrado', 'S/ 9.00', 'Agua Cielo', 'Combo Lonchera',
+        'doble</b>', 'PNP', 'Página 1 de 1', 'zzenisx1234']) {
+        assert.ok(texto.includes(frase), frase);
+    }
+    assert.equal(/[  ]/.test(texto.replace(/[^\x20-\xff]/g, '')), false, 'sin espacios raros en la hora');
 });
 
 test('Excel: hoja de resumen con productos y stock, y hoja con cada venta', async () => {
@@ -111,20 +119,23 @@ test('Excel: hoja de resumen con productos y stock, y hoja con cada venta', asyn
     assert.ok(cada.autoFilter);
 });
 
-function setupHistory({ perfil = { rol: 'cajero', local: 'LAS BRISAS', esAdmin: false }, stockOk = true, rpc = {} } = {}) {
+const ADMIN = { rol: 'admin', local: null, esAdmin: true };
+const CAJERO = { rol: 'cajero', local: 'LAS BRISAS', esAdmin: false };
+
+function setupHistory({ perfil = ADMIN, stockOk = true } = {}) {
     const ids = elements(['ventasList', 'cierreFecha', 'cierreFechaWrap', 'cierreResumen', 'historySubtitle', 'historyDayLabel',
-        'prevDayBtn', 'nextDayBtn', 'todayBtn', 'refreshHistoryBtn', 'printDayBtn', 'excelDayBtn', 'reporteDiaPrint']);
+        'prevDayBtn', 'nextDayBtn', 'todayBtn', 'refreshHistoryBtn', 'pdfDayBtn', 'excelDayBtn']);
+    ids.pdfDayBtn.classList.add('hidden');
+    ids.excelDayBtn.classList.add('hidden');
     const hoy = ventas.map(v => ({ ...v, local: 'LAS BRISAS', fecha: new Date(Date.now() - 60000 * v.id).toISOString() }));
-    const supabase = fakeSupabase({ tables: { ventas: hoy }, rpc });
+    const supabase = fakeSupabase({ tables: { ventas: hoy } });
     const state = { perfil, currentLocal: 'LAS BRISAS', globalProducts: productos, combos };
-    const document = { ...fakeDocument(ids), title: 'Kalo', body: element('body') };
     const alerts = [];
     const toasts = [];
     const descargas = [];
-    let impreso = null;
     let stockLeido = 0;
     const { exports } = loadModule('history.js', {
-        document, state, supabase,
+        document: fakeDocument(ids), state, supabase,
         customAlert: async message => { alerts.push(message); },
         customConfirm: async () => true, customPrompt: async () => 'x',
         showToast: message => toasts.push(message),
@@ -133,32 +144,30 @@ function setupHistory({ perfil = { rol: 'cajero', local: 'LAS BRISAS', esAdmin: 
     const history = exports.setupHistory({
         onStockChanged: async () => { stockLeido++; return stockOk; },
         loadExcel: async () => ExcelJS,
-        descargar: async (contenido, nombre) => descargas.push({ contenido, nombre }),
-        ahora: () => ahora,
-        imprimir: async () => {
-            impreso = { html: ids.reporteDiaPrint.innerHTML, clase: document.body.classList.contains('imprimiendo-dia'), titulo: document.title };
-        }
+        loadPdf: async () => ({ jsPDF, autoTable }),
+        descargar: async (contenido, nombre, tipo) => descargas.push({ contenido, nombre, tipo }),
+        ahora: () => ahora
     });
-    return { ids, document, history, alerts, toasts, descargas, get impreso() { return impreso; }, get stockLeido() { return stockLeido; } };
+    return { ids, history, alerts, toasts, descargas, get stockLeido() { return stockLeido; } };
 }
 
-test('Imprimir / PDF: relee ventas y stock, muestra solo la hoja y luego la limpia', async () => {
+test('PDF del día: el admin lo descarga directo, con ventas y stock releídos', async () => {
     const t = setupHistory();
-    await t.ids.printDayBtn.click();
+    await t.history.loadHistory();
+    assert.equal(t.ids.pdfDayBtn.classList.contains('hidden'), false, 'el admin ve el botón');
+    await t.ids.pdfDayBtn.click();
     assert.equal(t.stockLeido, 1, 'actualiza el stock antes');
-    assert.ok(t.impreso, 'abre la ventana de imprimir');
-    assert.equal(t.impreso.clase, true);
-    assert.match(t.impreso.titulo, /^Kalo_Ventas_Las-Brisas_\d{4}-\d{2}-\d{2}$/, 'nombre propuesto para el PDF');
-    assert.match(t.impreso.html, /Agua Cielo/);
-    assert.equal(t.document.body.classList.contains('imprimiendo-dia'), false);
-    assert.equal(t.document.title, 'Kalo');
-    assert.equal(t.ids.reporteDiaPrint.innerHTML, '');
-    assert.equal(t.ids.printDayBtn.disabled, false);
+    assert.equal(t.descargas.length, 1);
+    assert.match(t.descargas[0].nombre, /^Kalo_Ventas_Las-Brisas_\d{4}-\d{2}-\d{2}\.pdf$/);
+    assert.equal(t.descargas[0].tipo, 'application/pdf');
+    assert.equal(Buffer.from(t.descargas[0].contenido).subarray(0, 5).toString(), '%PDF-');
+    assert.equal(t.ids.pdfDayBtn.disabled, false);
     assert.deepEqual(t.alerts, []);
 });
 
-test('Excel del día: descarga el archivo del local y día elegidos', async () => {
+test('Excel del día: el admin descarga el archivo del local y día elegidos', async () => {
     const t = setupHistory({ stockOk: false });
+    await t.history.loadHistory();
     await t.ids.excelDayBtn.click();
     assert.equal(t.descargas.length, 1);
     assert.match(t.descargas[0].nombre, /^Kalo_Ventas_Las-Brisas_\d{4}-\d{2}-\d{2}\.xlsx$/);
@@ -168,16 +177,13 @@ test('Excel del día: descarga el archivo del local y día elegidos', async () =
     assert.match(t.toasts.join(' '), /No se pudo actualizar el stock/);
 });
 
-test('vendedora en un día anterior sin la actualización de la base: aviso, sin reporte', async () => {
-    const t = setupHistory({ rpc: {
-        ventas_del_dia: () => { const e = new Error('Could not find the function'); e.code = 'PGRST202'; throw e; },
-        cierre_de_caja: () => ({ cantidad: 1 })
-    } });
-    const ayer = new Date();
-    ayer.setDate(ayer.getDate() - 1);
-    t.ids.cierreFecha.value = utils().toDateInputValue(ayer);
-    await t.ids.excelDayBtn.click();
+test('la vendedora no ve los botones del reporte y no puede descargarlo', async () => {
+    const t = setupHistory({ perfil: CAJERO });
+    await t.history.loadHistory();
+    assert.equal(t.ids.pdfDayBtn.classList.contains('hidden'), true);
+    assert.equal(t.ids.excelDayBtn.classList.contains('hidden'), true);
+    await t.history.pdfDia();
+    await t.history.excelDia();
     assert.equal(t.descargas.length, 0);
-    assert.match(t.alerts[0], /falta una actualización/);
-    assert.match(rendered(t.ids.ventasList), /falta una actualización/);
+    assert.equal(t.stockLeido, 0);
 });

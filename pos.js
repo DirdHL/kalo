@@ -413,10 +413,7 @@ export function setupPOS({ onSaleCompleted, onPricesChanged } = {}) {
         const closeBtn = document.getElementById('closeReceiptBtn');
         const printBtn = document.getElementById('printReceiptBtn');
         if (closeBtn) closeBtn.onclick = cerrarAvisoDeVenta;
-        if (printBtn) printBtn.onclick = () => {
-            document.body?.classList.remove('imprimiendo-dia'); // que salga el ticket, no el reporte del día
-            window.print();
-        };
+        if (printBtn) printBtn.onclick = () => window.print();
         receiptModal.onkeydown = event => {
             if (event.key === 'Escape') cerrarAvisoDeVenta();
         };

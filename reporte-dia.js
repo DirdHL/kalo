@@ -1,9 +1,9 @@
 // Reporte de las ventas de UN día de un local: qué se vendió (cada producto con su
 // cantidad y el stock que queda), el cierre de caja y cada venta. Sale en Excel o en
-// una hoja lista para imprimir / guardar como PDF. No lleva costos ni ganancias.
+// PDF; los dos se descargan directo. Solo para el admin. No lleva costos ni ganancias.
 import { localPorId } from "./constants.js";
 import { COLOR } from "./reporte.js";
-import { escapeHtml, formatMoney, roundMoney, resumirVentas, montosDeVenta, esVentaPNP, nombreCorto, parseLocalDate } from "./utils.js";
+import { formatMoney, roundMoney, resumirVentas, montosDeVenta, esVentaPNP, nombreCorto, parseLocalDate } from "./utils.js";
 
 const compararNombres = new Intl.Collator('es', { sensitivity: 'base', numeric: true }).compare;
 const NOMBRE_METODO = { Efectivo: 'Efectivo', Yape: 'Yape / Plin', Ambos: 'Efectivo + Yape / Plin' };
@@ -109,56 +109,159 @@ function tarjetasCierre(r) {
     ];
 }
 
-const textoStock = stock => (stock === null ? '—' : String(stock));
+// ---------------------------------------------------------------------------
+// PDF (jsPDF + jspdf-autotable), A4 vertical, se descarga directo
+// ---------------------------------------------------------------------------
+const RGB = {
+    verde: [35, 62, 58], teal: [6, 97, 91], tealClaro: [216, 232, 228], ambar: [242, 182, 95], crema: [249, 244, 233],
+    cebra: [244, 247, 243], gris: [91, 107, 100], borde: [201, 211, 201], rojo: [180, 35, 24], rojoClaro: [253, 236, 236],
+    verdeOk: [8, 127, 102], verdeOkClaro: [230, 244, 239], texto: [24, 44, 41], blanco: [255, 255, 255]
+};
+// Las fuentes del PDF no traen los espacios especiales que usa la hora ("p. m.").
+const pdfTexto = valor => String(valor ?? '').replace(/[   ]/g, ' ');
+const montoORaya = valor => (valor > 0 ? formatMoney(valor) : '—');
 
-// ---------------------------------------------------------------------------
-// Hoja para imprimir o guardar como PDF
-// ---------------------------------------------------------------------------
-export function htmlReporteDia(m) {
-    const e = escapeHtml;
-    const tarjetas = tarjetasCierre(m.resumen).map(([titulo, valor, detalle]) => `
-        <div class="rd-card"><span>${e(titulo)}</span><strong>${e(valor)}</strong>${detalle ? `<small>${e(detalle)}</small>` : ''}</div>`).join('');
-    const productos = m.productos.length
-        ? m.productos.map(p => `<tr>
-            <td>${e(p.producto)}</td>
-            <td class="rd-num"><strong>${e(String(p.cantidad))}</strong></td>
-            <td class="rd-num">${e(formatMoney(p.vendido))}</td>
-            <td class="rd-num${p.stock === 0 ? ' rd-agotado' : ''}">${e(textoStock(p.stock))}</td>
-        </tr>`).join('')
-        + `<tr class="rd-total"><td>Total</td><td class="rd-num">${e(String(m.unidades))}</td><td class="rd-num">${e(formatMoney(roundMoney(m.productos.reduce((s, p) => s + p.vendido, 0))))}</td><td></td></tr>`
-        : '<tr><td colspan="4" class="rd-vacio">No se vendió ningún producto este día.</td></tr>';
-    const monto = valor => (valor > 0 ? e(formatMoney(valor)) : '—');
-    const ventas = m.ventas.length
-        ? m.ventas.map(v => `<tr${v.reembolsada ? ' class="rd-reembolsada"' : ''}>
-            <td>${e(v.hora)}</td>
-            <td>${e(v.metodo)}</td>
-            <td>${e(v.productos)}</td>
-            <td class="rd-num">${monto(v.yape)}</td>
-            <td class="rd-num">${monto(v.efectivo)}</td>
-            <td class="rd-num"><strong>${e(formatMoney(v.total))}</strong></td>
-            <td class="rd-num">${monto(v.descuento)}</td>
-            <td>${e(v.atendio)}</td>
-            <td>${e(v.estado)}${v.motivo ? `<br><small>${e(v.motivo)}</small>` : ''}</td>
-        </tr>`).join('')
-        : '<tr><td colspan="9" class="rd-vacio">No hubo ventas este día.</td></tr>';
-    return `
-        <header class="rd-header">
-            <h1>Ventas del día · ${e(m.tienda)}</h1>
-            <p>${e(m.diaTexto)}</p>
-        </header>
-        <section class="rd-cards">${tarjetas}</section>
-        <h2>Productos vendidos <small>${e(String(m.unidades))} ${m.unidades === 1 ? 'unidad' : 'unidades'}</small></h2>
-        <table class="rd-table rd-productos">
-            <thead><tr><th>Producto</th><th class="rd-num">Cantidad</th><th class="rd-num">Vendido</th><th class="rd-num">Stock ahora</th></tr></thead>
-            <tbody>${productos}</tbody>
-        </table>
-        <p class="rd-nota">"Vendido" es el precio de lista, antes de descuentos. "Stock ahora" es lo que queda al imprimir.</p>
-        <h2>Detalle de cada venta</h2>
-        <table class="rd-table rd-ventas">
-            <thead><tr><th>Hora</th><th>Método</th><th>Productos</th><th class="rd-num">Yape / Plin</th><th class="rd-num">Efectivo</th><th class="rd-num">Total</th><th class="rd-num">Desc.</th><th>Atendió</th><th>Estado</th></tr></thead>
-            <tbody>${ventas}</tbody>
-        </table>
-        <footer class="rd-footer">Kalo · ${e(m.tienda)} · Generado el ${e(m.generado)}</footer>`;
+export function nombrePdfDia(m) {
+    return nombreArchivoDia(m).replace(/\.xlsx$/, '.pdf');
+}
+
+export function construirPdfDia(jsPDF, autoTable, m) {
+    const doc = new jsPDF({ unit: 'mm', format: 'a4', orientation: 'portrait' });
+    doc.setProperties({ title: `Ventas del día ${m.tienda} ${m.dia}`, creator: 'Kalo' });
+    const ancho = doc.internal.pageSize.getWidth();
+    const alto = doc.internal.pageSize.getHeight();
+    const M = 12; // margen
+    const util = ancho - M * 2;
+    const fuente = (estilo, tamano, color) => {
+        doc.setFont('helvetica', estilo);
+        doc.setFontSize(tamano);
+        doc.setTextColor(...color);
+    };
+
+    // Encabezado
+    doc.setFillColor(...RGB.verde);
+    doc.roundedRect(M, M, util, 19, 2, 2, 'F');
+    fuente('bold', 16, RGB.blanco);
+    doc.text(pdfTexto(`Ventas del día · ${m.tienda}`), M + 5, M + 8.5);
+    fuente('normal', 10, RGB.tealClaro);
+    doc.text(pdfTexto(m.diaTexto), M + 5, M + 15);
+
+    // Cierre de caja: 6 tarjetas en una fila
+    const tarjetas = tarjetasCierre(m.resumen);
+    const gap = 2.5;
+    const anchoTarjeta = (util - gap * (tarjetas.length - 1)) / tarjetas.length;
+    const yT = M + 23;
+    tarjetas.forEach(([titulo, valor, detalle], i) => {
+        const x = M + i * (anchoTarjeta + gap);
+        const total = titulo === 'Total cobrado';
+        doc.setFillColor(...(total ? RGB.verdeOkClaro : RGB.crema));
+        doc.setDrawColor(...RGB.borde);
+        doc.setLineWidth(0.2);
+        doc.roundedRect(x, yT, anchoTarjeta, 19, 1.5, 1.5, 'FD');
+        fuente('normal', 7.5, RGB.gris);
+        doc.text(pdfTexto(titulo), x + 2.5, yT + 4.5);
+        fuente('bold', 11.5, total ? RGB.verdeOk : RGB.texto);
+        doc.text(pdfTexto(valor), x + 2.5, yT + 10.5);
+        if (detalle) {
+            fuente('normal', 6.5, RGB.gris);
+            doc.text(doc.splitTextToSize(pdfTexto(detalle), anchoTarjeta - 4).slice(0, 2), x + 2.5, yT + 14.5);
+        }
+    });
+
+    const titulo = (texto, y, extra = '') => {
+        fuente('bold', 12.5, RGB.teal);
+        doc.text(pdfTexto(texto), M, y);
+        if (extra) {
+            const w = doc.getTextWidth(pdfTexto(texto));
+            fuente('normal', 9.5, RGB.gris);
+            doc.text(pdfTexto(extra), M + w + 2.5, y);
+        }
+        doc.setDrawColor(...RGB.ambar);
+        doc.setLineWidth(0.6);
+        doc.line(M, y + 1.8, ancho - M, y + 1.8);
+        doc.setLineWidth(0.2);
+    };
+    const derecha = { halign: 'right' };
+    const vacio = (texto, columnas) => [[{ content: texto, colSpan: columnas, styles: { halign: 'center', textColor: RGB.gris, fontStyle: 'italic' } }]];
+    const estiloTabla = {
+        theme: 'grid',
+        rowPageBreak: 'avoid', // una venta no se parte entre dos páginas
+        margin: { left: M, right: M, top: M, bottom: 14 },
+        styles: { font: 'helvetica', fontSize: 9, cellPadding: 1.8, textColor: RGB.texto, lineColor: RGB.borde, lineWidth: 0.15, valign: 'middle' },
+        headStyles: { fillColor: RGB.teal, textColor: RGB.blanco, fontStyle: 'bold' },
+        alternateRowStyles: { fillColor: RGB.cebra }
+    };
+
+    // Productos vendidos
+    let y = yT + 19 + 9;
+    titulo('Productos vendidos', y, `${m.unidades} ${m.unidades === 1 ? 'unidad' : 'unidades'}`);
+    autoTable(doc, {
+        ...estiloTabla,
+        startY: y + 4,
+        head: [['Producto', { content: 'Cantidad', styles: derecha }, { content: 'Vendido', styles: derecha }, { content: 'Stock ahora', styles: derecha }]],
+        body: m.productos.length
+            ? m.productos.map(p => [pdfTexto(p.producto), String(p.cantidad), formatMoney(p.vendido), p.stock === null ? '—' : String(p.stock)])
+            : vacio('No se vendió ningún producto este día.', 4),
+        foot: m.productos.length
+            ? [['Total', String(m.unidades), formatMoney(roundMoney(m.productos.reduce((s, p) => s + p.vendido, 0))), '']]
+            : undefined,
+        footStyles: { fillColor: RGB.tealClaro, textColor: RGB.texto, fontStyle: 'bold' },
+        showFoot: 'lastPage',
+        columnStyles: { 1: { halign: 'right', cellWidth: 24, fontStyle: 'bold' }, 2: { halign: 'right', cellWidth: 28 }, 3: { halign: 'right', cellWidth: 26 } },
+        didParseCell(data) {
+            if (data.section === 'foot' && data.column.index > 0) data.cell.styles.halign = 'right';
+            if (data.section === 'body' && data.column.index === 3 && m.productos[data.row.index]?.stock === 0) {
+                data.cell.styles.textColor = RGB.rojo;
+                data.cell.styles.fontStyle = 'bold';
+            }
+        }
+    });
+    y = doc.lastAutoTable.finalY + 4;
+    fuente('normal', 7.5, RGB.gris);
+    doc.text('"Vendido" es el precio de lista, antes de descuentos. "Stock ahora" es lo que quedaba al descargar este PDF.', M, y);
+
+    // Detalle de cada venta
+    y += 10;
+    if (y > alto - 40) {
+        doc.addPage();
+        y = M + 6;
+    }
+    titulo('Detalle de cada venta', y);
+    autoTable(doc, {
+        ...estiloTabla,
+        startY: y + 4,
+        styles: { ...estiloTabla.styles, fontSize: 7.5, cellPadding: 1.4 },
+        head: [['Hora', 'Método', 'Productos', { content: 'Yape / Plin', styles: derecha }, { content: 'Efectivo', styles: derecha },
+            { content: 'Total', styles: derecha }, { content: 'Desc.', styles: derecha }, 'Atendió', 'Estado']],
+        body: m.ventas.length
+            ? m.ventas.map(v => [pdfTexto(v.hora), pdfTexto(v.metodo), pdfTexto(v.productos), montoORaya(v.yape), montoORaya(v.efectivo),
+                formatMoney(v.total), montoORaya(v.descuento), pdfTexto(v.atendio), pdfTexto(v.motivo ? `${v.estado}: ${v.motivo}` : v.estado)])
+            : vacio('No hubo ventas este día.', 9),
+        columnStyles: {
+            0: { cellWidth: 17 }, 1: { cellWidth: 21 }, 3: { halign: 'right', cellWidth: 16 }, 4: { halign: 'right', cellWidth: 16 },
+            5: { halign: 'right', cellWidth: 16, fontStyle: 'bold' }, 6: { halign: 'right', cellWidth: 13 }, 7: { cellWidth: 21 }, 8: { cellWidth: 21 }
+        },
+        didParseCell(data) {
+            const venta = data.section === 'body' ? m.ventas[data.row.index] : null;
+            if (!venta) return;
+            if (venta.reembolsada) {
+                data.cell.styles.fillColor = RGB.rojoClaro;
+                data.cell.styles.textColor = data.column.index === 8 ? RGB.rojo : RGB.gris;
+            } else if (data.column.index === 8) {
+                data.cell.styles.textColor = RGB.verdeOk;
+            }
+        }
+    });
+
+    // Pie en cada página
+    const paginas = doc.getNumberOfPages();
+    for (let i = 1; i <= paginas; i++) {
+        doc.setPage(i);
+        fuente('normal', 7.5, RGB.gris);
+        doc.text(pdfTexto(`Kalo · ${m.tienda} · Generado el ${m.generado}`), M, alto - 7);
+        doc.text(`Página ${i} de ${paginas}`, ancho - M, alto - 7, { align: 'right' });
+    }
+    return doc;
 }
 
 // ---------------------------------------------------------------------------
