@@ -18,6 +18,11 @@ let comboSelectedImage = '';
 
 const COLOR_VENCIMIENTO = { vencido: '#b42318', 'por-vencer': '#9a5908' };
 
+// Solo el admin crea, edita o borra productos, combos, categorías, imágenes y
+// stock. Las vendedoras ven el inventario pero no lo cambian (pedido de la
+// jefa, 2026-11-30). La base de datos aplica la misma regla (07_*.sql).
+const puedeEditar = () => Boolean(state.perfil?.esAdmin);
+
 export function setupInventory({ onProductsLoaded, loadExcel = cargarExcel, descargar = descargarArchivo, ahora = () => new Date() } = {}) {
     // Modal de producto
     const productModal = document.getElementById('productModal');
@@ -221,7 +226,7 @@ export function setupInventory({ onProductsLoaded, loadExcel = cargarExcel, desc
     });
 
     async function subirImagen() {
-        if (!imageUploadBtn || imageUploadBtn.disabled) return;
+        if (!puedeEditar() || !imageUploadBtn || imageUploadBtn.disabled) return;
         const file = imageUploadFile?.files?.[0];
         const nombre = imageUploadName ? imageUploadName.value.trim() : '';
         if (!file) return setUploadStatus('Primero escoge una foto.');
@@ -247,6 +252,7 @@ export function setupInventory({ onProductsLoaded, loadExcel = cargarExcel, desc
     }
 
     async function eliminarImagen(img) {
+        if (!puedeEditar()) return;
         const enUso = state.globalProducts.filter(p => p.imagen === img.valor).length;
         const aviso = enUso > 0
             ? `\n\n${enUso} producto(s) de este local la usan y se mostrarán con el logo de Kalo.`
@@ -404,6 +410,7 @@ export function setupInventory({ onProductsLoaded, loadExcel = cargarExcel, desc
     }
 
     function abrirModalEdicion(prod) {
+        if (!puedeEditar()) return;
         limpiarFormulario();
         editingProductId = prod.id;
         if (productModalTitle) productModalTitle.textContent = 'Editar producto';
@@ -427,6 +434,7 @@ export function setupInventory({ onProductsLoaded, loadExcel = cargarExcel, desc
     }
 
     openModalBtn?.addEventListener('click', () => {
+        if (!puedeEditar()) return;
         limpiarFormulario();
         productModal?.classList.remove('hidden');
         productCodeInput?.focus();
@@ -444,7 +452,7 @@ export function setupInventory({ onProductsLoaded, loadExcel = cargarExcel, desc
     }
 
     async function guardarProducto() {
-        if (!addProductBtn || addProductBtn.disabled) return;
+        if (!puedeEditar() || !addProductBtn || addProductBtn.disabled) return;
         const editing = editingProductId !== null ? productById(editingProductId) : null;
         const comboEnEdicion = editing && isCombo(editing);
 
@@ -590,6 +598,7 @@ export function setupInventory({ onProductsLoaded, loadExcel = cargarExcel, desc
     comboPriceInput?.addEventListener('input', updateComboSummary);
 
     openComboModalBtn?.addEventListener('click', () => {
+        if (!puedeEditar()) return;
         comboModal?.classList.remove('hidden');
         if (comboNameInput) comboNameInput.value = '';
         if (comboPriceInput) comboPriceInput.value = '';
@@ -627,7 +636,7 @@ export function setupInventory({ onProductsLoaded, loadExcel = cargarExcel, desc
     closeComboModalBtn?.addEventListener('click', () => comboModal?.classList.add('hidden'));
 
     async function guardarCombo() {
-        if (!saveComboBtn || saveComboBtn.disabled) return;
+        if (!puedeEditar() || !saveComboBtn || saveComboBtn.disabled) return;
         const nombre = comboNameInput ? comboNameInput.value.trim() : '';
         const precio = Number(comboPriceInput ? comboPriceInput.value : NaN);
         const setStatus = text => { if (comboStatusMsg) comboStatusMsg.textContent = text; };
@@ -768,8 +777,22 @@ export function setupInventory({ onProductsLoaded, loadExcel = cargarExcel, desc
     }
 
     // --- TABLA DE INVENTARIO ---
+    // Vendedoras: sin "Nuevo producto", "Crear combo" ni la columna Acciones.
+    function mostrarBotonesDeEdicion(editable) {
+        openModalBtn?.classList.toggle('hidden', !editable);
+        openComboModalBtn?.classList.toggle('hidden', !editable);
+        productList?.closest?.('table')?.classList.toggle('solo-lectura', !editable);
+        if (!editable) {
+            productModal?.classList.add('hidden');
+            comboModal?.classList.add('hidden');
+            imagePickerModal?.classList.add('hidden');
+        }
+    }
+
     function renderInventoryTable() {
         if (!productList) return;
+        const editable = puedeEditar();
+        mostrarBotonesDeEdicion(editable);
         productList.innerHTML = '';
         if (state.invFilteredProducts.length === 0) {
             productList.innerHTML = '<tr><td colspan="8" class="table-message">No hay productos registrados.</td></tr>';
@@ -798,7 +821,8 @@ export function setupInventory({ onProductsLoaded, loadExcel = cargarExcel, desc
             const nombre = escapeHtml(prod.nombre);
             const id = escapeHtml(prod.id);
             // Al lado del stock, un cuadrito para sumar lo que llegó (Enter o "Sumar").
-            const stock = combo ? '<span class="muted" title="Se descuenta de sus componentes">—</span>' : `
+            const stock = combo ? '<span class="muted" title="Se descuenta de sus componentes">—</span>' : !editable
+                ? `<span class="stock-value">${escapeHtml(prod.stock ?? '—')}${stockWarning}</span>` : `
                 <div class="stock-cell">
                     <span class="stock-value">${escapeHtml(prod.stock ?? '—')}${stockWarning}</span>
                     <span class="stock-add">
@@ -814,10 +838,10 @@ export function setupInventory({ onProductsLoaded, loadExcel = cargarExcel, desc
                 <td>${prod.precio_compra ? escapeHtml(formatMoney(prod.precio_compra)) : ''}</td>
                 <td><strong class="price-cell">${prod.precio_venta ? escapeHtml(formatMoney(prod.precio_venta)) : ''}</strong></td>
                 <td>${stock}</td>
-                <td class="row-actions">
+                ${editable ? `<td class="row-actions">
                     <button type="button" class="edit-btn" data-prodid="${escapeHtml(prod.id)}" title="Editar" aria-label="Editar ${escapeHtml(prod.nombre)}">✏️</button>
                     <button type="button" class="delete-btn" data-prodid="${escapeHtml(prod.id)}" title="Eliminar" aria-label="Eliminar ${escapeHtml(prod.nombre)}">🗑️</button>
-                </td>
+                </td>` : ''}
             `;
             productList.appendChild(row);
         });
@@ -830,6 +854,7 @@ export function setupInventory({ onProductsLoaded, loadExcel = cargarExcel, desc
     }
 
     async function eliminarProducto(prod, button) {
+        if (!puedeEditar()) return;
         const usadoEn = [...state.combos]
             .filter(([, componentes]) => componentes.some(c => c.producto_id === String(prod.id)))
             .map(([comboId]) => productById(comboId)?.nombre || 'un combo');
@@ -856,7 +881,7 @@ export function setupInventory({ onProductsLoaded, loadExcel = cargarExcel, desc
 
     async function sumarDesdeTabla(prodId, input, button) {
         const prod = productById(prodId);
-        if (!prod || isCombo(prod) || sumandoAhora.has(String(prod.id))) return;
+        if (!puedeEditar() || !prod || isCombo(prod) || sumandoAhora.has(String(prod.id))) return;
         const cantidad = cantidadLlegada(input?.value);
         if (!cantidad) {
             await customAlert(`Escribe cuántas unidades llegaron de "${prod.nombre}" (un número entero entre 1 y ${MAX_LLEGADA.toLocaleString('es-PE')}).`, 'Cantidad inválida', '⚠️');
@@ -936,13 +961,13 @@ export function setupInventory({ onProductsLoaded, loadExcel = cargarExcel, desc
         if (!invCategoryFilters) return;
         const categorias = listaCategorias(state.globalProducts);
         invCategoria = categoriaVigente(invCategoria, categorias);
-        invCategoryFilters.innerHTML = htmlFiltrosCategoria(categorias, 'inv-filter-btn', invCategoria, { borrar: true });
+        invCategoryFilters.innerHTML = htmlFiltrosCategoria(categorias, 'inv-filter-btn', invCategoria, { borrar: puedeEditar() });
     }
 
     // Eliminar una categoría creada por las vendedoras: sus productos NO se borran, pasan a "Otros".
     let eliminandoCategoria = false;
     async function eliminarCategoria(nombre) {
-        if (!nombre || esCategoriaBase(nombre) || eliminandoCategoria) return;
+        if (!puedeEditar() || !nombre || esCategoriaBase(nombre) || eliminandoCategoria) return;
         const productos = state.globalProducts.filter(p => mismaCategoria(p.categoria, nombre));
         const variantes = [...new Set(productos.map(p => p.categoria))];
         const cuantos = productos.length === 1 ? 'Su producto no se borra: pasa' : `Sus ${productos.length} productos no se borran: pasan`;
@@ -1041,6 +1066,7 @@ export function setupInventory({ onProductsLoaded, loadExcel = cargarExcel, desc
         const alertsBadge = document.getElementById('alertsBadge');
         if (!alertsBadge || !alertsList) return;
         alertsList.innerHTML = '';
+        const editable = puedeEditar();
         let alertCount = 0;
 
         state.globalProducts.forEach(prod => {
@@ -1056,7 +1082,7 @@ export function setupInventory({ onProductsLoaded, loadExcel = cargarExcel, desc
                     <td>${escapeHtml(lote.qty)} unidades</td>
                     <td style="color: ${color}; font-weight: bold;">${escapeHtml(lote.vencimiento)}</td>
                     <td style="color: ${color};">${estado === 'vencido' ? 'Vencido' : 'Próximo a vencer'}</td>
-                    <td><button type="button" class="secondary-btn depurar-btn" data-prodid="${escapeHtml(prod.id)}" data-loteidx="${index}">Depurado</button></td>
+                    <td>${editable ? `<button type="button" class="secondary-btn depurar-btn" data-prodid="${escapeHtml(prod.id)}" data-loteidx="${index}">Depurado</button>` : '<span class="muted">—</span>'}</td>
                 `;
                 alertsList.appendChild(row);
             });
@@ -1079,7 +1105,7 @@ export function setupInventory({ onProductsLoaded, loadExcel = cargarExcel, desc
 
     async function depurarLote(prodId, loteIndex) {
         const prod = productById(prodId);
-        if (!prod || !Array.isArray(prod.lotes)) return;
+        if (!puedeEditar() || !prod || !Array.isArray(prod.lotes)) return;
         if (!await customConfirm('¿Confirmas que ya retiraste este lote de los estantes? Se quitará del sistema y de las alertas.', 'Confirmar depuración', '⚠️')) return;
         const updatedLotes = prod.lotes.filter((_, i) => i !== loteIndex);
         try {

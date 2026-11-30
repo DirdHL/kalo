@@ -2,7 +2,7 @@
 
 Esta carpeta guarda la seguridad de Kalo **dentro de la base de datos**. La app (lo que corre en el navegador) puede ser leída y modificada por cualquiera, así que las reglas importantes viven aquí:
 
-- Cada cajero ve y modifica **solo su local**; el admin, todos. La vendedora ve las ventas una por una y el **cierre de caja** de hoy y de días anteriores, solo de su local y de un día a la vez (con `06`; sin él, de días anteriores solo ve el cierre). Estadísticas (mes, margen, más vendidos y Excel) es solo para admins.
+- Cada cajero ve **solo su local**; el admin, todos. Con `07`, solo el admin crea, edita o borra productos, combos, stock e imágenes: la vendedora ve el inventario y vende, nada más. La vendedora ve las ventas una por una y el **cierre de caja** de hoy y de días anteriores, solo de su local y de un día a la vez (con `06`; sin él, de días anteriores solo ve el cierre). Estadísticas (mes, margen, más vendidos y Excel) es solo para admins.
 - Nadie sin sesión puede leer ni tocar productos o ventas.
 - Las ventas y reembolsos se hacen con funciones que validan todo y se ejecutan completas o no se ejecutan: `registrar_venta`, `reembolsar_venta` y `crear_combo`.
 - Reembolsos: el admin siempre; el cajero solo de su local y hasta 15 minutos después de cobrar. Queda quién, cuándo y por qué.
@@ -15,6 +15,7 @@ Esta carpeta guarda la seguridad de Kalo **dentro de la base de datos**. La app 
 | `04_imagenes_storage.sql` | Crea el bucket de Storage `imagenes` para que las vendedoras suban y borren fotos de productos desde Inventario | Antes de publicar la versión con "Subir imagen" |
 | `05_cierres_anteriores.sql` | Función `cierre_de_caja`: la vendedora ve el cierre (solo totales) de días anteriores de su local | Antes de publicar la versión con cierres anteriores |
 | `06_ventas_dias_anteriores.sql` | Función `ventas_del_dia`: la vendedora ve todas las ventas de un día anterior de su local (sin costos), un día a la vez | Cuando quieras que las vendedoras vean las ventas de días anteriores |
+| `07_solo_admin_edita_productos.sql` | Solo el admin crea, edita, borra productos y suma stock; también combos e imágenes. La vendedora solo ve el inventario y vende | Cuando quieras quitarle a las vendedoras la edición. Si vuelves a ejecutar `01` o `04`, ejecuta `07` otra vez después |
 | `usuarios.sql` | Ver, agregar o quitar cuentas | Cuando cambie el personal |
 | `diagnostico.sql` | Muestra estructura, políticas y cuentas (solo lectura) | Si algo falla |
 

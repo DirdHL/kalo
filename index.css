@@ -463,6 +463,7 @@ body:has(.modal-overlay:not(.hidden)) { overflow: hidden; }
 .inventory-thumb { display: block; width: 48px; height: 48px; border-radius: 8px; object-fit: contain; background: var(--card-bg); }
 .price-cell { color: var(--primary); }
 .row-actions { display: flex; justify-content: center; gap: 6px; }
+.solo-lectura thead th:last-child { display: none; }
 .data-table .edit-btn, .data-table .delete-btn { border: 0; background: transparent; font-size: 19px; }
 .stock-warning { color: #9a5908; }
 /* Inventario: sumar lo que llegó desde la tabla (cuadrito pequeño al lado del stock). */

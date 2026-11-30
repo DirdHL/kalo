@@ -20,12 +20,12 @@ const XSS = '<img src=x onerror=alert(1)>';
 
 const row = (id, overrides = {}) => ({ id, nombre: `Producto ${id}`, categoria: 'Bebidas', codigo: null, precio_compra: 1, precio_venta: 2, stock: 5, alerta_stock: null, lotes: null, local: 'LAS BRISAS', activo: true, ...overrides });
 
-function setupInventory({ products = [], comboItems = [], confirm = () => true, rpc = {}, nube = {}, fail = {}, opciones = {} } = {}) {
+function setupInventory({ products = [], comboItems = [], confirm = () => true, rpc = {}, nube = {}, fail = {}, opciones = {}, perfil = { rol: 'admin', esAdmin: true } } = {}) {
     const ids = elements(INV_IDS);
     ids.productName.value = 'Agua';
     ids.categoria.value = 'Bebidas';
     const supabase = fakeSupabase({ tables: { productos: products, combo_items: comboItems }, rpc, fail });
-    const state = { globalProducts: [], combos: new Map(), invFilteredProducts: [], invCurrentPage: 1, invItemsPerPage: 999999, currentLocal: 'LAS BRISAS' };
+    const state = { globalProducts: [], combos: new Map(), invFilteredProducts: [], invCurrentPage: 1, invItemsPerPage: 999999, currentLocal: 'LAS BRISAS', perfil };
     const alerts = [];
     const toasts = [];
     const loaded = [];
@@ -515,4 +515,57 @@ test('eliminar categoría: cancelar no cambia nada y las de siempre no se tocan'
     await base.inv.loadProducts();
     await clickBorrarCategoria(base, 'Bebidas');
     assert.equal(updates(base).length, 0, 'aunque llegara el clic, una de siempre no se elimina');
+});
+
+const VENDEDORA = { rol: 'cajero', local: 'LAS BRISAS', esAdmin: false };
+
+test('la vendedora ve el inventario pero no puede crear, editar, borrar ni sumar stock', async () => {
+    const hoy = new Date();
+    const vence = `${hoy.getFullYear()}-${String(hoy.getMonth() + 1).padStart(2, '0')}-${String(hoy.getDate()).padStart(2, '0')}`;
+    const t = setupInventory({
+        perfil: VENDEDORA,
+        products: [row(1, { nombre: 'Agua', stock: 15, precio_compra: 1.5, lotes: [{ qty: 3, vencimiento: vence }] }), row(2, { nombre: 'Chupetín', categoria: 'Golosinas' })]
+    });
+    await t.inv.loadProducts();
+    const fila = t.ids.productList.children[1].innerHTML;
+    assert.match(fila, /Agua/);
+    assert.match(fila, /1\.50/, 've el costo');
+    assert.match(fila, /<span class="stock-value">15<\/span>/, 've el stock');
+    assert.doesNotMatch(fila, /stock-add|edit-btn|delete-btn|row-actions/, 'sin Sumar, Editar ni Eliminar');
+    assert.equal(t.ids.openModalBtn.classList.contains('hidden'), true, 'sin "Nuevo producto"');
+    assert.equal(t.ids.openComboModalBtn.classList.contains('hidden'), true, 'sin "Crear combo"');
+    assert.doesNotMatch(t.ids.invCategoryFilters.innerHTML, /cat-delete-btn/, 'no elimina categorías');
+    assert.match(t.ids.invCategoryFilters.innerHTML, /Golosinas/, 'pero sí filtra por ellas');
+    const alerta = t.ids.alertsList.children[0].innerHTML;
+    assert.match(alerta, /Agua/, 've las alertas de vencimiento');
+    assert.doesNotMatch(alerta, /depurar-btn/, 'no marca lotes como depurados');
+
+    // Aunque alguien fuerce los clics, no se escribe nada.
+    t.ids.openModalBtn.click();
+    assert.equal(t.ids.productModal.classList.contains('hidden'), true);
+    t.ids.openComboModalBtn.click();
+    assert.equal(t.ids.comboModal.classList.contains('hidden'), true);
+    t.inv.abrirModalEdicion(t.state.globalProducts[0]);
+    assert.equal(t.ids.productModal.classList.contains('hidden'), true);
+    await t.save();
+    await t.saveCombo();
+    await clickRow(t, '.delete-btn', 1);
+    await sumarEnTabla(t, 1, '20');
+    await t.ids.alertsList.dispatch('click', { target: { closest: sel => (sel === '.depurar-btn' ? { getAttribute: n => (n === 'data-prodid' ? '1' : '0') } : null) } });
+    await clickBorrarCategoria(t, 'Golosinas');
+    assert.equal(updates(t).length, 0);
+    assert.equal(t.supabase.calls.filter(call => call.op === 'insert').length, 0);
+    assert.equal(t.supabase.rpcCalls.length, 0);
+    assert.equal(t.supabase.db.productos[0].stock, 15);
+});
+
+test('el admin sí ve los botones de edición', async () => {
+    const t = setupInventory({ products: [row(1, { nombre: 'Agua', stock: 15 })] });
+    await t.inv.loadProducts();
+    const fila = t.ids.productList.children[0].innerHTML;
+    assert.match(fila, /stock-add-btn/);
+    assert.match(fila, /edit-btn/);
+    assert.match(fila, /delete-btn/);
+    assert.equal(t.ids.openModalBtn.classList.contains('hidden'), false);
+    assert.equal(t.ids.openComboModalBtn.classList.contains('hidden'), false);
 });
