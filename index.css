@@ -166,6 +166,12 @@ h2 { font-size: 20px; }
     .view-panel > .table-container { overflow: visible !important; }
     .view-panel > .table-container .data-table th:first-child { border-top-left-radius: 10px; }
     .view-panel > .table-container .data-table th:last-child { border-top-right-radius: 10px; }
+    /* El encabezado se pega al borde de arriba de la tarjeta, no debajo de su relleno (22px):
+       si no, las filas se asoman por el hueco de arriba al bajar. Igual al padding de .glass-card. */
+    .view-panel > .table-container .data-table th { top: -22px; }
+}
+@media (min-width: 961px) and (max-width: 1200px) {
+    .view-panel > .table-container .data-table th { top: -18px; }
 }
 .table-container, #dashboardCard > .table-container { min-width: 0; min-height: 120px; overflow: auto !important; border: 1px solid var(--card-border); border-radius: 10px; }
 .data-table { width: 100%; min-width: 700px; border-collapse: separate; border-spacing: 0; text-align: left; font-size: 16px !important; }
