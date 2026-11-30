@@ -5,7 +5,7 @@ Esta carpeta guarda la seguridad de Kalo **dentro de la base de datos**. La app 
 - Cada cajero ve **solo su local**; el admin, todos. Con `07`, solo el admin crea, edita o borra productos, combos, stock e imágenes: la vendedora ve el inventario y vende, nada más. La vendedora ve las ventas una por una y el **cierre de caja** de hoy y de días anteriores, solo de su local y de un día a la vez (con `06`; sin él, de días anteriores solo ve el cierre). Estadísticas (mes, margen, más vendidos y Excel) es solo para admins.
 - Nadie sin sesión puede leer ni tocar productos o ventas.
 - Las ventas y reembolsos se hacen con funciones que validan todo y se ejecutan completas o no se ejecutan: `registrar_venta`, `reembolsar_venta` y `crear_combo`.
-- Reembolsos: el admin siempre; el cajero solo de su local y hasta 15 minutos después de cobrar. Queda quién, cuándo y por qué.
+- Reembolsos: con `08`, solo el admin (oficina) reembolsa, cualquier venta y día; la vendedora ya no puede. Sin `08`, el cajero podía hacerlo hasta 15 minutos después de cobrar. Queda quién, cuándo y por qué.
 
 | Archivo | Qué hace | Cuándo |
 |---|---|---|
@@ -16,6 +16,7 @@ Esta carpeta guarda la seguridad de Kalo **dentro de la base de datos**. La app 
 | `05_cierres_anteriores.sql` | Función `cierre_de_caja`: la vendedora ve el cierre (solo totales) de días anteriores de su local | Antes de publicar la versión con cierres anteriores |
 | `06_ventas_dias_anteriores.sql` | Función `ventas_del_dia`: la vendedora ve todas las ventas de un día anterior de su local (sin costos), un día a la vez | Cuando quieras que las vendedoras vean las ventas de días anteriores |
 | `07_solo_admin_edita_productos.sql` | Solo el admin crea, edita, borra productos y suma stock; también combos e imágenes. La vendedora solo ve el inventario y vende | Cuando quieras quitarle a las vendedoras la edición. Si vuelves a ejecutar `01` o `04`, ejecuta `07` otra vez después |
+| `08_solo_admin_reembolsa.sql` | Solo el admin reembolsa o anula ventas; la vendedora ya no puede, ni dentro de los 15 minutos | Cuando quieras que solo la oficina anule ventas. Si vuelves a ejecutar `01`, ejecuta `08` otra vez después |
 | `usuarios.sql` | Ver, agregar o quitar cuentas | Cuando cambie el personal |
 | `diagnostico.sql` | Muestra estructura, políticas y cuentas (solo lectura) | Si algo falla |
 

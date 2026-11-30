@@ -136,19 +136,17 @@ test('ventasPorDia agrupa por día local sin contar reembolsos', () => {
     });
 });
 
-test('puedeReembolsar sigue la misma regla que la base de datos', () => {
+test('puedeReembolsar sigue la misma regla que la base de datos: solo el admin', () => {
     const now = Date.parse('2026-11-04T15:00:00Z');
     const venta = minutos => ({ local: 'LAS BRISAS', fecha: new Date(now - minutos * 60000).toISOString() });
     const cajero = { rol: 'cajero', local: 'LAS BRISAS', esAdmin: false };
     const admin = { rol: 'admin', local: null, esAdmin: true };
-    assert.equal(u.puedeReembolsar(venta(5), cajero, now), true);
-    assert.equal(u.puedeReembolsar(venta(15), cajero, now), true);
-    assert.equal(u.puedeReembolsar(venta(16), cajero, now), false);
-    assert.equal(u.puedeReembolsar({ ...venta(1), local: 'LOS PINOS' }, cajero, now), false);
-    assert.equal(u.puedeReembolsar(venta(60 * 24 * 30), admin, now), true);
-    assert.equal(u.puedeReembolsar({ ...venta(1), estado: 'reembolsada' }, admin, now), false);
-    assert.equal(u.puedeReembolsar(venta(1), { rol: 'admin', esAdmin: false }, now), false, 'admin sin 2FA cuando es obligatorio');
-    assert.equal(u.puedeReembolsar(venta(1), null, now), false);
+    assert.equal(u.puedeReembolsar(venta(1), cajero), false, 'la vendedora no reembolsa ni una venta recién cobrada');
+    assert.equal(u.puedeReembolsar(venta(60 * 24 * 30), admin), true);
+    assert.equal(u.puedeReembolsar({ ...venta(1), local: 'LOS PINOS' }, admin), true);
+    assert.equal(u.puedeReembolsar({ ...venta(1), estado: 'reembolsada' }, admin), false);
+    assert.equal(u.puedeReembolsar(venta(1), { rol: 'admin', esAdmin: false }), false, 'admin sin 2FA cuando es obligatorio');
+    assert.equal(u.puedeReembolsar(venta(1), null), false);
 });
 
 test('resumenProductos y nombreCorto', () => {

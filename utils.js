@@ -182,15 +182,10 @@ export function ventasPorDia(ventas) {
     return dias;
 }
 
-export const REEMBOLSO_CAJERO_MINUTOS = 15;
-
-// Misma regla que la base de datos: admin siempre; cajero, solo su local y dentro de 15 minutos.
-export function puedeReembolsar(venta, perfil, now = Date.now()) {
+// Misma regla que la base de datos (08_solo_admin_reembolsa.sql): solo el admin reembolsa.
+export function puedeReembolsar(venta, perfil) {
     if (!venta || !perfil || venta.estado === 'reembolsada') return false;
-    if (perfil.esAdmin) return true;
-    if (perfil.rol !== 'cajero' || venta.local !== perfil.local) return false;
-    const fecha = new Date(venta.fecha).getTime();
-    return Number.isFinite(fecha) && now - fecha <= REEMBOLSO_CAJERO_MINUTOS * 60 * 1000;
+    return perfil.esAdmin === true;
 }
 
 // Texto corto de los productos de una venta, a partir del detalle guardado.

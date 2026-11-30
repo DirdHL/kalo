@@ -1,7 +1,7 @@
 import { supabase } from "./supabase.js";
 import { state } from "./state.js";
 import { customAlert, customConfirm, customPrompt, showToast } from "./ui.js";
-import { escapeHtml, formatMoney, roundMoney, describeError, fetchAll, resumirVentas, montosDeVenta, esVentaPNP, puedeReembolsar, resumenProductos, nombreCorto, dayRange, toDateInputValue, parseLocalDate, REEMBOLSO_CAJERO_MINUTOS } from "./utils.js";
+import { escapeHtml, formatMoney, roundMoney, describeError, fetchAll, resumirVentas, montosDeVenta, esVentaPNP, puedeReembolsar, resumenProductos, nombreCorto, dayRange, toDateInputValue, parseLocalDate } from "./utils.js";
 
 // Una sola consulta por día: la tabla y el cierre de caja salen de las mismas ventas.
 const COLUMNAS_TABLA = 10;
@@ -112,7 +112,6 @@ export function setupHistory({ onStockChanged } = {}) {
             ventasList.innerHTML = `<tr><td colspan="${COLUMNAS_TABLA}" class="table-message">${vacio}</td></tr>`;
             return;
         }
-        const now = Date.now();
         // Yape/Plin y efectivo de cada venta; en 0 se ve "—" para que se lea rápido.
         const monto = (valor, clase, tachado) => (valor > 0
             ? `<td class="money-cell ${clase}${tachado}"><strong>${escapeHtml(formatMoney(valor))}</strong></td>`
@@ -122,7 +121,7 @@ export function setupHistory({ onStockChanged } = {}) {
             const productos = resumenProductos(venta.detalles);
             const reembolsada = venta.estado === 'reembolsada';
             const tachado = reembolsada ? ' is-struck' : '';
-            const accion = puedeReembolsar(venta, state.perfil, now)
+            const accion = puedeReembolsar(venta, state.perfil)
                 ? `<button type="button" class="secondary-btn btn-refund" data-id="${escapeHtml(venta.id)}">Reembolsar</button>`
                 : '<span class="muted">—</span>';
             const { efectivo, yape } = montosDeVenta(venta);
@@ -219,7 +218,7 @@ export function setupHistory({ onStockChanged } = {}) {
         refundInProgress = true;
         try {
             if (!puedeReembolsar(venta, state.perfil)) {
-                await customAlert(`Solo un administrador puede reembolsar ventas con más de ${REEMBOLSO_CAJERO_MINUTOS} minutos.`, 'Reembolso no permitido', '🔒');
+                await customAlert('Solo administración puede anular o reembolsar ventas. Si una venta se registró mal, avisa a la oficina.', 'Reembolso no permitido', '🔒');
                 return;
             }
             const ok = await customConfirm(

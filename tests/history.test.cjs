@@ -110,7 +110,7 @@ test('la vendedora va al día anterior y ve todas las ventas de ese día con su 
 
     await t.ids.todayBtn.click();
     await new Promise(resolve => setTimeout(resolve, 0));
-    assert.match(rendered(t.ids.ventasList), /data-id="1"/, 'al volver a hoy ve las de hoy');
+    assert.match(rendered(t.ids.ventasList), /products-cell">1x Agua/, 'al volver a hoy ve las de hoy');
 });
 
 test('si ventas_del_dia falla por otro motivo, la vendedora ve el error', async () => {
@@ -144,7 +144,7 @@ test('sin ventas_del_dia en la base, la vendedora sigue viendo el cierre de un d
 
     await t.ids.todayBtn.click();
     await new Promise(resolve => setTimeout(resolve, 0));
-    assert.match(rendered(t.ids.ventasList), /data-id="1"/, 'al volver a hoy ve las ventas otra vez');
+    assert.match(rendered(t.ids.ventasList), /products-cell">1x Agua/, 'al volver a hoy ve las ventas otra vez');
 });
 
 test('si la base todavía no tiene cierre_de_caja, la vendedora ve un aviso entendible', async () => {
@@ -218,7 +218,7 @@ test('el historial escapa los datos y muestra reembolsar según el rol', async (
     assert.match(html, /Reembolsada<\/span><span class="refund-by">por zzenisx1234 · /);
     assert.match(html, /title="Motivo: &lt;script&gt;/, 'el motivo queda escapado en el tooltip');
     assert.equal(cajero.ids.ventasList.children.length, 2, 'solo ventas de hoy y de su local');
-    assert.deepEqual(refundButtons(cajero).map(row => row.innerHTML.match(/data-id="(\d+)"/)[1]), ['1']);
+    assert.deepEqual(refundButtons(cajero), [], 'la vendedora no ve el botón Reembolsar');
 
     const admin = setupHistory({ ventas, perfil: ADMIN });
     admin.ids.cierreFecha.value = diaDe(haceDias(2));
@@ -227,7 +227,7 @@ test('el historial escapa los datos y muestra reembolsar según el rol', async (
 });
 
 test('reembolsar pide motivo y usa reembolsar_venta', async () => {
-    const t = setupHistory({ ventas: [venta(1)], rpc: { reembolsar_venta: () => ({ id: 1, estado: 'reembolsada' }) } });
+    const t = setupHistory({ perfil: ADMIN, ventas: [venta(1)], rpc: { reembolsar_venta: () => ({ id: 1, estado: 'reembolsada' }) } });
     await t.history.loadHistory();
     await clickRefund(t, 1);
     assert.deepEqual(plain(t.supabase.rpcCalls), [{ name: 'reembolsar_venta', params: { p_venta_id: 1, p_motivo: 'Cobro duplicado' } }]);
@@ -237,27 +237,27 @@ test('reembolsar pide motivo y usa reembolsar_venta', async () => {
 
 test('cancelar o dejar el motivo muy corto no reembolsa', async () => {
     for (const prompt of [null, 'ab', '   ']) {
-        const t = setupHistory({ ventas: [venta(1)], prompt, rpc: { reembolsar_venta: () => ({}) } });
+        const t = setupHistory({ perfil: ADMIN, ventas: [venta(1)], prompt, rpc: { reembolsar_venta: () => ({}) } });
         await t.history.loadHistory();
         await clickRefund(t, 1);
         assert.equal(t.supabase.rpcCalls.length, 0, `motivo ${JSON.stringify(prompt)}`);
     }
-    const noConfirm = setupHistory({ ventas: [venta(1)], confirm: false, rpc: { reembolsar_venta: () => ({}) } });
+    const noConfirm = setupHistory({ perfil: ADMIN, ventas: [venta(1)], confirm: false, rpc: { reembolsar_venta: () => ({}) } });
     await noConfirm.history.loadHistory();
     await clickRefund(noConfirm, 1);
     assert.equal(noConfirm.supabase.rpcCalls.length, 0);
 });
 
-test('un cajero no intenta reembolsar ventas de hace más de 15 minutos y el error de la base se muestra', async () => {
+test('una vendedora no puede reembolsar ni una venta recién cobrada, y el error de la base se muestra', async () => {
     const t = setupHistory();
-    await t.history.refundSale(venta(2, { fecha: minutosAtras(30) }));
+    await t.history.refundSale(venta(2, { fecha: minutosAtras(1) }));
     assert.equal(t.supabase.rpcCalls.length, 0);
-    assert.match(t.alerts[0], /administrador/);
+    assert.match(t.alerts[0], /Solo administración/);
 
-    const fails = setupHistory({ ventas: [venta(1)], rpc: { reembolsar_venta: () => { throw new Error('Pasaron más de 15 minutos desde la venta: solo un administrador puede reembolsarla.'); } } });
+    const fails = setupHistory({ perfil: ADMIN, ventas: [venta(1)], rpc: { reembolsar_venta: () => { throw new Error('Solo administración puede anular o reembolsar ventas.'); } } });
     await fails.history.loadHistory();
     await clickRefund(fails, 1);
-    assert.match(fails.alerts[0], /Pasaron más de 15 minutos/);
+    assert.match(fails.alerts[0], /Solo administración/);
     assert.equal(fails.stockChanges, 0);
 });
 
