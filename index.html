@@ -28,6 +28,7 @@
         <symbol id="icon-store" viewBox="0 0 24 24"><path d="M3 10h18l-2-6H5l-2 6Z"/><path d="M4 10v10h16V10M9 20v-6h6v6M3 10a3 3 0 0 0 6 0 3 3 0 0 0 6 0 3 3 0 0 0 6 0"/></symbol>
         <symbol id="icon-refresh" viewBox="0 0 24 24"><path d="M20 11a8 8 0 1 0-2.3 5.7M20 4v7h-7"/></symbol>
         <symbol id="icon-download" viewBox="0 0 24 24"><path d="M12 4v11m-5-5 5 5 5-5M4 20h16"/></symbol>
+        <symbol id="icon-print" viewBox="0 0 24 24"><path d="M7 8V3h10v5M7 17H4V9h16v8h-3M7 14h10v7H7z"/></symbol>
     </svg>
     <main class="container">
 
@@ -385,7 +386,11 @@
                         <h1>Historial de ventas 🧾</h1>
                         <p class="muted" id="historySubtitle">Cierre de caja y todas las ventas del día elegido</p>
                     </div>
-                    <button type="button" id="refreshHistoryBtn" class="secondary-btn refresh-btn"><svg class="icon" aria-hidden="true"><use href="#icon-refresh"></use></svg> Actualizar</button>
+                    <div class="header-tools">
+                        <button type="button" id="printDayBtn" class="secondary-btn export-btn" title="Hoja con las ventas del día elegido, cada producto y su stock. En la ventana de imprimir elige &quot;Guardar como PDF&quot; o tu impresora"><svg class="icon" aria-hidden="true"><use href="#icon-print"></use></svg><span class="export-label">Imprimir / PDF</span></button>
+                        <button type="button" id="excelDayBtn" class="secondary-btn export-btn" title="Excel con las ventas del día elegido, cada producto y su stock"><svg class="icon" aria-hidden="true"><use href="#icon-download"></use></svg><span class="export-label">Excel del día</span></button>
+                        <button type="button" id="refreshHistoryBtn" class="secondary-btn refresh-btn"><svg class="icon" aria-hidden="true"><use href="#icon-refresh"></use></svg> Actualizar</button>
+                    </div>
                 </div>
 
                 <div class="history-daybar">
@@ -674,5 +679,7 @@
     <div id="toastHost" class="toast-host" aria-live="polite"></div>
 
     <script type="module" src="./app.js"></script>
+    <!-- Hoja del reporte del día: solo se ve al imprimir -->
+    <div id="reporteDiaPrint" class="reporte-dia-print"></div>
 </body>
 </html>

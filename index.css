@@ -588,8 +588,44 @@ body:has(.modal-overlay:not(.hidden)) { overflow: hidden; }
     html { scroll-behavior: auto; }
     *, *::before, *::after { animation: none !important; transition: none !important; }
 }
+/* Reporte del día para imprimir / guardar como PDF (Historial). En pantalla no se ve. */
+.reporte-dia-print { display: none; }
+.reporte-dia-print { color: #182c29; font-family: Calibri, "Segoe UI", Arial, sans-serif; font-size: 11pt; }
+.reporte-dia-print .rd-header { margin-bottom: 10px; padding: 10px 14px; border-radius: 6px; background: #233e3a; color: #fff; }
+.reporte-dia-print .rd-header h1 { margin: 0; color: #fff; font-size: 18pt; }
+.reporte-dia-print .rd-header p { margin: 2px 0 0; color: #d8e8e4; font-size: 11pt; }
+.reporte-dia-print .rd-cards { display: grid; grid-template-columns: repeat(6, 1fr); gap: 6px; margin-bottom: 12px; }
+.reporte-dia-print .rd-card { display: flex; flex-direction: column; padding: 6px 8px; border: 1px solid #c9d3c9; border-radius: 6px; background: #f9f4e9; }
+.reporte-dia-print .rd-card span { color: #5b6b64; font-size: 8.5pt; }
+.reporte-dia-print .rd-card strong { font-size: 13pt; }
+.reporte-dia-print .rd-card small { color: #5b6b64; font-size: 7.5pt; }
+.reporte-dia-print h2 { margin: 12px 0 5px; padding-bottom: 3px; border-bottom: 2px solid #f2b65f; color: #06615b; font-size: 13pt; }
+.reporte-dia-print h2 small { color: #5b6b64; font-size: 10pt; font-weight: 400; }
+.reporte-dia-print .rd-table { width: 100%; border-collapse: collapse; }
+.reporte-dia-print .rd-table th { padding: 5px 6px; background: #06615b; color: #fff; font-size: 9.5pt; text-align: left; }
+.reporte-dia-print .rd-table td { padding: 4px 6px; border-bottom: 1px solid #c9d3c9; font-size: 10pt; vertical-align: top; }
+.reporte-dia-print .rd-table tbody tr:nth-child(even) td { background: #f4f7f3; }
+.reporte-dia-print .rd-table tr { break-inside: avoid; }
+.reporte-dia-print .rd-table thead { display: table-header-group; }
+.reporte-dia-print .rd-table .rd-num { text-align: right; white-space: nowrap; }
+.reporte-dia-print .rd-productos { width: 75%; }
+.reporte-dia-print .rd-productos th:not(:first-child) { width: 16%; }
+.reporte-dia-print .rd-table .rd-total td { border-top: 2px solid #06615b; background: #d8e8e4; font-weight: 700; }
+.reporte-dia-print .rd-ventas td:first-child { white-space: nowrap; }
+.reporte-dia-print .rd-agotado { color: #b42318; font-weight: 700; }
+.reporte-dia-print .rd-ventas td { font-size: 9pt; }
+.reporte-dia-print .rd-reembolsada td { color: #5b6b64; text-decoration: line-through; }
+.reporte-dia-print .rd-reembolsada td:last-child { color: #b42318; text-decoration: none; }
+.reporte-dia-print .rd-vacio { color: #5b6b64; font-style: italic; text-align: center; }
+.reporte-dia-print .rd-nota { margin: 4px 0 0; color: #5b6b64; font-size: 8.5pt; }
+.reporte-dia-print .rd-footer { margin-top: 12px; color: #5b6b64; font-size: 8.5pt; }
+
 @media print {
     html, body { min-width: 0; width: auto; }
+    body.imprimiendo-dia { padding: 0 !important; background: white; }
+    body.imprimiendo-dia > :not(.reporte-dia-print) { display: none !important; }
+    body.imprimiendo-dia .reporte-dia-print { display: block; visibility: visible; }
+    body.imprimiendo-dia .reporte-dia-print * { visibility: visible; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
     body, body:has(.modal-overlay:not(.hidden)) { padding: 0; background: white; overflow: visible; }
     body * { visibility: hidden; }
     #receiptModal, #receiptModal * { visibility: visible; }

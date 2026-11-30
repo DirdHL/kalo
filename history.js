@@ -1,14 +1,34 @@
 import { supabase } from "./supabase.js";
 import { state } from "./state.js";
 import { customAlert, customConfirm, customPrompt, showToast } from "./ui.js";
-import { escapeHtml, formatMoney, roundMoney, describeError, fetchAll, resumirVentas, montosDeVenta, esVentaPNP, puedeReembolsar, resumenProductos, nombreCorto, dayRange, toDateInputValue, parseLocalDate } from "./utils.js";
+import { escapeHtml, formatMoney, roundMoney, describeError, fetchAll, resumirVentas, montosDeVenta, esVentaPNP, puedeReembolsar, resumenProductos, nombreCorto, dayRange, toDateInputValue, parseLocalDate, descargarArchivo } from "./utils.js";
+import { calcularReporteDia, construirExcelDia, htmlReporteDia, nombreArchivoDia } from "./reporte-dia.js";
 
 // Una sola consulta por día: la tabla y el cierre de caja salen de las mismas ventas.
 const COLUMNAS_TABLA = 10;
 const NOMBRE_METODO = { Efectivo: 'Efectivo', Yape: 'Yape / Plin', Ambos: 'Efectivo + Yape / Plin' };
 const COLUMNAS_HISTORIAL = 'id, fecha, local, total, descuento, efectivo, yape, metodo_pago, estado, detalles, creado_por_email, reembolsado_por_email, reembolsado_en, motivo_reembolso';
 
-export function setupHistory({ onStockChanged } = {}) {
+const cargarExcel = () => import('exceljs');
+
+// Abre la ventana de imprimir y espera a que se cierre. En la PC print() espera solo;
+// en el celular no, por eso se espera "afterprint" (con un tope por si nunca llega).
+function imprimirPagina() {
+    return new Promise(resolve => {
+        let listo = false;
+        const terminar = () => {
+            if (listo) return;
+            listo = true;
+            window.removeEventListener('afterprint', terminar);
+            resolve();
+        };
+        window.addEventListener('afterprint', terminar);
+        setTimeout(terminar, 120000);
+        window.print();
+    });
+}
+
+export function setupHistory({ onStockChanged, loadExcel = cargarExcel, descargar = descargarArchivo, ahora = () => new Date(), imprimir = imprimirPagina } = {}) {
     const ventasList = document.getElementById('ventasList');
     const cierreFecha = document.getElementById('cierreFecha');
     const cierreFechaWrap = document.getElementById('cierreFechaWrap');
@@ -19,7 +39,12 @@ export function setupHistory({ onStockChanged } = {}) {
     const nextDayBtn = document.getElementById('nextDayBtn');
     const todayBtn = document.getElementById('todayBtn');
     const refreshHistoryBtn = document.getElementById('refreshHistoryBtn');
+    const printDayBtn = document.getElementById('printDayBtn');
+    const excelDayBtn = document.getElementById('excelDayBtn');
+    const reporteDiaPrint = document.getElementById('reporteDiaPrint');
     let ventasCargadas = [];
+    let diaCargado = null; // día cuyas ventas están en ventasCargadas (null si no se pudieron leer)
+    let soloCierre = false; // vendedora en un día anterior sin ventas_del_dia: solo hay totales
     let refundInProgress = false;
     let cargaActual = 0;
 
@@ -152,6 +177,8 @@ export function setupHistory({ onStockChanged } = {}) {
         const range = dayRange(dia);
         const carga = ++cargaActual;
         aplicarModo(dia);
+        diaCargado = null;
+        soloCierre = false;
         ventasList.innerHTML = `<tr><td colspan="${COLUMNAS_TABLA}" class="table-message">Cargando...</td></tr>`;
         if (cierreResumen) cierreResumen.innerHTML = '<p class="muted">Calculando…</p>';
         try {
@@ -174,6 +201,7 @@ export function setupHistory({ onStockChanged } = {}) {
             }
             if (carga !== cargaActual) return; // ya se pidió otro día
             ventasCargadas = ventas;
+            diaCargado = dia;
             renderCierre(resumirVentas(ventas));
             renderVentas(dia);
         } catch (error) {
@@ -188,6 +216,7 @@ export function setupHistory({ onStockChanged } = {}) {
     // Vendedora en un día anterior sin la función ventas_del_dia: solo el cierre (totales).
     async function cargarCierreAnterior(dia, carga) {
         ventasCargadas = [];
+        soloCierre = true;
         const { data, error } = await supabase.rpc('cierre_de_caja', { p_local: state.currentLocal, p_dia: dia });
         if (carga !== cargaActual) return;
         if (error) throw error;
@@ -205,6 +234,93 @@ export function setupHistory({ onStockChanged } = {}) {
     }
 
     refreshHistoryBtn?.addEventListener('click', () => loadHistory());
+
+    // --- REPORTE DEL DÍA (PDF para imprimir y Excel) ---
+    // Vuelve a leer las ventas del día elegido y el inventario, para que el stock sea el de ahora.
+    let preparando = false;
+    async function prepararReporteDia(boton, textoListo) {
+        if (preparando || !state.currentLocal) return null;
+        preparando = true;
+        const etiqueta = boton?.querySelector?.('.export-label');
+        if (boton) boton.disabled = true;
+        if (etiqueta) etiqueta.textContent = 'Preparando…';
+        try {
+            const dia = diaElegido();
+            await loadHistory();
+            if (diaCargado !== dia && soloCierre) {
+                await customAlert('Para sacar el reporte de un día anterior falta una actualización de la base de datos (avísale al administrador).', 'Falta una actualización', 'ℹ️');
+                return null;
+            }
+            if (diaCargado !== dia) {
+                await customAlert('No se pudieron leer las ventas de ese día. Revisa el internet e inténtalo otra vez.', 'No se pudo preparar el reporte', '⚠️');
+                return null;
+            }
+            let stockAlDia = true;
+            try {
+                if (typeof onStockChanged === 'function') stockAlDia = (await onStockChanged()) !== false;
+            } catch {
+                stockAlDia = false;
+            }
+            if (!stockAlDia) showToast('No se pudo actualizar el stock; el reporte usa el último que se cargó.', 'warning', 6000);
+            return calcularReporteDia({
+                ventas: ventasCargadas, productos: state.globalProducts, combos: state.combos,
+                local: state.currentLocal, dia, ahora: ahora()
+            });
+        } finally {
+            preparando = false;
+            if (boton) boton.disabled = false;
+            if (etiqueta) etiqueta.textContent = textoListo;
+        }
+    }
+
+    async function imprimirDia() {
+        try {
+            const reporte = await prepararReporteDia(printDayBtn, 'Imprimir / PDF');
+            if (!reporte || !reporteDiaPrint) return;
+            reporteDiaPrint.innerHTML = htmlReporteDia(reporte);
+            // El nombre de la pestaña es el que Chrome propone para el PDF.
+            const tituloAnterior = document.title;
+            document.title = nombreArchivoDia(reporte).replace(/\.xlsx$/, '');
+            document.body.classList.add('imprimiendo-dia');
+            const limpiar = () => {
+                document.body.classList.remove('imprimiendo-dia');
+                document.title = tituloAnterior;
+                reporteDiaPrint.innerHTML = '';
+            };
+            try {
+                await imprimir();
+            } finally {
+                limpiar();
+            }
+        } catch (error) {
+            console.error('Error al imprimir el reporte del día:', error);
+            await customAlert('No se pudo preparar la hoja para imprimir: ' + describeError(error), 'Error', '⚠️');
+        }
+    }
+
+    async function excelDia() {
+        try {
+            const reporte = await prepararReporteDia(excelDayBtn, 'Excel del día');
+            if (!reporte) return;
+            let ExcelJS;
+            try {
+                const modulo = await loadExcel();
+                ExcelJS = modulo.default || modulo;
+            } catch (error) {
+                console.error('Error al cargar ExcelJS:', error);
+                await customAlert('No se pudo preparar el Excel. Revisa el internet e inténtalo otra vez.', 'Error', '⚠️');
+                return;
+            }
+            const libro = construirExcelDia(ExcelJS, reporte);
+            await descargar(await libro.xlsx.writeBuffer(), nombreArchivoDia(reporte));
+        } catch (error) {
+            console.error('Error al generar el Excel del día:', error);
+            await customAlert('No se pudo generar el Excel: ' + describeError(error), 'Error', '⚠️');
+        }
+    }
+
+    printDayBtn?.addEventListener('click', imprimirDia);
+    excelDayBtn?.addEventListener('click', excelDia);
 
     ventasList?.addEventListener('click', async event => {
         const button = event.target.closest?.('.btn-refund');
@@ -247,5 +363,5 @@ export function setupHistory({ onStockChanged } = {}) {
         }
     }
 
-    return { loadHistory, loadCierre: loadHistory, refundSale };
+    return { loadHistory, loadCierre: loadHistory, refundSale, imprimirDia, excelDia };
 }
