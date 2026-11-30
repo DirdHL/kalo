@@ -56,7 +56,7 @@ test('la vendedora entra en hoy y ve todas las ventas del día', async () => {
     assert.equal(q.limit, null, 'sin tope de 100: todas las de hoy');
     assert.equal(t.ids.ventasList.children.length, 1);
     assert.equal(t.ids.cierreFechaWrap.classList.contains('hidden'), false, 'puede moverse de día');
-    assert.equal(t.ids.historySubtitle.textContent, 'Cierre de caja de cualquier día y ventas de hoy');
+    assert.equal(t.ids.historySubtitle.textContent, 'Cierre de caja y todas las ventas del día elegido');
     assert.match(t.ids.historyDayLabel.textContent, /^Hoy, /);
     assert.equal(t.supabase.rpcCalls.length, 0, 'hoy no usa la función de cierres');
 
@@ -65,7 +65,63 @@ test('la vendedora entra en hoy y ve todas las ventas del día', async () => {
     assert.match(rendered(vacio.ids.ventasList), /Todavía no hay ventas hoy/);
 });
 
-test('la vendedora ve el cierre de un día anterior (solo totales, sin el detalle de ventas)', async () => {
+// Imita ventas_del_dia de Supabase: ventas de un local y un día, la más reciente primero.
+const ventasDelDia = ({ p_local, p_dia }, db) => db.ventas
+    .filter(v => v.local === p_local && diaDe(v.fecha) === p_dia)
+    .sort((a, b) => (a.fecha < b.fecha ? 1 : -1));
+
+test('la vendedora va al día anterior y ve todas las ventas de ese día con su cierre', async () => {
+    const ayer = haceDias(1);
+    const ventas = [
+        venta(1),
+        venta(2, { fecha: ayer, total: 10, efectivo: 10, yape: 0 }),
+        venta(3, { fecha: ayer, total: 6, efectivo: 2, yape: 4, metodo_pago: 'Ambos' }),
+        venta(4, { fecha: ayer, total: 8, efectivo: 8, estado: 'reembolsada' }),
+        venta(5, { fecha: ayer, local: 'LOS PINOS' }),
+        venta(6, { fecha: haceDias(2) })
+    ];
+    const t = setupHistory({ ventas, rpc: { ventas_del_dia: ventasDelDia } });
+    await t.history.loadHistory();
+    const consultasHoy = ventasQueries(t).length;
+
+    await t.ids.prevDayBtn.click();
+    await new Promise(resolve => setTimeout(resolve, 0));
+    assert.deepEqual(plain(t.supabase.rpcCalls), [{ name: 'ventas_del_dia', params: { p_local: 'LAS BRISAS', p_dia: diaDe(ayer) } }]);
+    assert.equal(ventasQueries(t).length, consultasHoy, 'los días anteriores no se leen directo de la tabla');
+    assert.equal(t.ids.ventasList.children.length, 3, 'las 3 ventas de ayer de su local');
+    assert.match(rendered(t.ids.ventasList), /Agua/);
+    assert.equal(refundButtons(t).length, 0, 'la vendedora no reembolsa ventas de otro día');
+    const html = t.ids.cierreResumen.innerHTML;
+    assert.match(html, /Ventas<\/span>\s*<strong class="cash-card-value">2<\/strong>\s*<span class="cash-card-detail">S\/ 16\.00 cobrados/);
+    assert.match(html, /Efectivo en caja<\/span>\s*<strong class="cash-card-value">S\/ 12\.00/);
+    assert.match(html, /Yape \/ Plin<\/span>\s*<strong class="cash-card-value">S\/ 4\.00/);
+    assert.match(html, /Reembolsos<\/span>\s*<strong class="cash-card-value">1<\/strong>/);
+    assert.doesNotMatch(t.ids.historyDayLabel.textContent, /^Hoy/);
+    assert.equal(t.ids.nextDayBtn.disabled, false);
+
+    await t.ids.prevDayBtn.click();
+    await new Promise(resolve => setTimeout(resolve, 0));
+    assert.equal(t.ids.ventasList.children.length, 1, 'anteayer: una venta');
+
+    t.ids.cierreFecha.value = diaDe(haceDias(4));
+    await t.ids.cierreFecha.dispatch('change');
+    await new Promise(resolve => setTimeout(resolve, 0));
+    assert.match(rendered(t.ids.ventasList), /No hubo ventas ese día/);
+
+    await t.ids.todayBtn.click();
+    await new Promise(resolve => setTimeout(resolve, 0));
+    assert.match(rendered(t.ids.ventasList), /data-id="1"/, 'al volver a hoy ve las de hoy');
+});
+
+test('si ventas_del_dia falla por otro motivo, la vendedora ve el error', async () => {
+    const t = setupHistory({ ventas: [venta(1)], rpc: { ventas_del_dia: () => { throw new Error('No tienes permiso para ver las ventas de este local.'); } } });
+    t.ids.cierreFecha.value = diaDe(haceDias(1));
+    await t.history.loadHistory();
+    assert.match(rendered(t.ids.ventasList), /No se pudo cargar el historial: No tienes permiso/);
+    assert.equal(t.supabase.rpcCalls.length, 1, 'no cae al cierre si el error no es que falte la función');
+});
+
+test('sin ventas_del_dia en la base, la vendedora sigue viendo el cierre de un día anterior', async () => {
     const cierre = { cantidad: 7, ventas: 85.5, efectivo: 60.5, yape: 25, descuentos: 2, cantidad_reembolsos: 1, reembolsos: 4 };
     const t = setupHistory({ ventas: [venta(1), venta(2, { fecha: haceDias(1) })], rpc: { cierre_de_caja: () => cierre } });
     await t.history.loadHistory();
@@ -73,14 +129,17 @@ test('la vendedora ve el cierre de un día anterior (solo totales, sin el detall
 
     await t.ids.prevDayBtn.click();
     await new Promise(resolve => setTimeout(resolve, 0));
-    assert.deepEqual(plain(t.supabase.rpcCalls), [{ name: 'cierre_de_caja', params: { p_local: 'LAS BRISAS', p_dia: diaDe(haceDias(1)) } }]);
+    assert.deepEqual(plain(t.supabase.rpcCalls), [
+        { name: 'ventas_del_dia', params: { p_local: 'LAS BRISAS', p_dia: diaDe(haceDias(1)) } },
+        { name: 'cierre_de_caja', params: { p_local: 'LAS BRISAS', p_dia: diaDe(haceDias(1)) } }
+    ]);
     assert.equal(ventasQueries(t).length, consultasHoy, 'no pide la lista de ventas de ese día');
     const html = t.ids.cierreResumen.innerHTML;
     assert.match(html, /Ventas<\/span>\s*<strong class="cash-card-value">7<\/strong>\s*<span class="cash-card-detail">S\/ 85\.50 cobrados/);
     assert.match(html, /Efectivo en caja<\/span>\s*<strong class="cash-card-value">S\/ 60\.50/);
     assert.match(html, /Yape \/ Plin<\/span>\s*<strong class="cash-card-value">S\/ 25\.00/);
     assert.match(html, /Reembolsos<\/span>\s*<strong class="cash-card-value">1<\/strong>/);
-    assert.match(rendered(t.ids.ventasList), /se ve solo el mismo día/);
+    assert.match(rendered(t.ids.ventasList), /falta una actualización de la base de datos/);
     assert.equal(refundButtons(t).length, 0);
 
     await t.ids.todayBtn.click();
@@ -257,4 +316,19 @@ test('el SQL de cierres anteriores solo da totales de un día y no abre la tabla
     assert.match(sql, /not public\.kalo_puede_operar\(p_local\)/);
     assert.match(sql, /revoke all on function public\.cierre_de_caja\(text, date\) from public, anon;/);
     assert.doesNotMatch(sql, /create policy|alter policy|grant select/i, 'no cambia los permisos de la tabla ventas');
+});
+
+test('el SQL de ventas de días anteriores da un día y un local a la vez, sin costos y sin abrir la tabla ventas', () => {
+    const sql = require('./helpers.cjs').read('supabase/06_ventas_dias_anteriores.sql');
+    assert.match(sql, /create or replace function public\.ventas_del_dia\(p_local text, p_dia date\)/);
+    assert.match(sql, /security definer set search_path = ''/);
+    assert.match(sql, /not public\.kalo_puede_operar\(p_local\)/);
+    assert.match(sql, /v\.fecha >= v_desde\s+and v\.fecha < v_hasta/);
+    assert.match(sql, /revoke all on function public\.ventas_del_dia\(text, date\) from public, anon;/);
+    assert.doesNotMatch(sql, /costo_total|subtotal/, 'no entrega costos');
+    assert.doesNotMatch(sql, /create policy|alter policy|grant select/i, 'no cambia los permisos de la tabla ventas');
+    // Las columnas que devuelve son las que la app pide para hoy
+    const columnas = sql.match(/select (v\.id[\s\S]*?)\s+from public\.ventas v/)[1].replace(/v\./g, '').split(',').map(c => c.trim());
+    const app = require('./helpers.cjs').read('history.js').match(/COLUMNAS_HISTORIAL = '([^']+)'/)[1].split(',').map(c => c.trim());
+    assert.deepEqual(columnas, app);
 });

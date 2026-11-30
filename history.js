@@ -23,10 +23,12 @@ export function setupHistory({ onStockChanged } = {}) {
     let refundInProgress = false;
     let cargaActual = 0;
 
-    // Las vendedoras ven las ventas una por una solo de hoy (la base de datos tampoco les
-    // entrega otras), pero pueden ver el cierre de caja de días anteriores de su local
-    // (función cierre_de_caja: solo totales). El admin ve todo de cualquier día.
-    const soloHoy = () => !state.perfil?.esAdmin;
+    // La vendedora lee directo de la tabla solo las ventas de hoy; las de un día anterior de
+    // su local se las da la función ventas_del_dia (06 en Supabase). Si esa función todavía
+    // no está, ve solo el cierre de ese día (cierre_de_caja). El admin lee cualquier día.
+    const esVendedora = () => !state.perfil?.esAdmin;
+    const funcionFaltante = error => String(error?.code || '') === 'PGRST202'
+        || /Could not find the function/i.test(String(error?.message || ''));
 
     function diaElegido() {
         const hoy = toDateInputValue();
@@ -60,7 +62,6 @@ export function setupHistory({ onStockChanged } = {}) {
     }
 
     function aplicarModo(dia) {
-        const hoy = soloHoy();
         const esHoy = dia === toDateInputValue();
         cierreFechaWrap?.classList.remove('hidden');
         if (cierreFecha) {
@@ -70,11 +71,7 @@ export function setupHistory({ onStockChanged } = {}) {
         if (nextDayBtn) nextDayBtn.disabled = esHoy;
         if (todayBtn) todayBtn.disabled = esHoy;
         if (historyDayLabel) historyDayLabel.textContent = nombreDelDia(dia);
-        if (historySubtitle) {
-            historySubtitle.textContent = hoy
-                ? 'Cierre de caja de cualquier día y ventas de hoy'
-                : 'Cierre de caja y todas las ventas del día elegido';
-        }
+        if (historySubtitle) historySubtitle.textContent = 'Cierre de caja y todas las ventas del día elegido';
     }
 
     // --- CIERRE DE CAJA ---
@@ -159,15 +156,23 @@ export function setupHistory({ onStockChanged } = {}) {
         ventasList.innerHTML = `<tr><td colspan="${COLUMNAS_TABLA}" class="table-message">Cargando...</td></tr>`;
         if (cierreResumen) cierreResumen.innerHTML = '<p class="muted">Calculando…</p>';
         try {
-            if (soloHoy() && dia !== toDateInputValue()) {
-                await cargarCierreAnterior(dia, carga);
-                return;
+            let ventas;
+            if (esVendedora() && dia !== toDateInputValue()) {
+                const { data, error } = await supabase.rpc('ventas_del_dia', { p_local: state.currentLocal, p_dia: dia });
+                if (carga !== cargaActual) return;
+                if (error && funcionFaltante(error)) {
+                    await cargarCierreAnterior(dia, carga);
+                    return;
+                }
+                if (error) throw error;
+                ventas = Array.isArray(data) ? data : [];
+            } else {
+                ventas = await fetchAll(() => supabase.from('ventas').select(COLUMNAS_HISTORIAL)
+                    .eq('local', state.currentLocal)
+                    .gte('fecha', range.start.toISOString())
+                    .lt('fecha', range.end.toISOString())
+                    .order('fecha', { ascending: false }).order('id', { ascending: false }));
             }
-            const ventas = await fetchAll(() => supabase.from('ventas').select(COLUMNAS_HISTORIAL)
-                .eq('local', state.currentLocal)
-                .gte('fecha', range.start.toISOString())
-                .lt('fecha', range.end.toISOString())
-                .order('fecha', { ascending: false }).order('id', { ascending: false }));
             if (carga !== cargaActual) return; // ya se pidió otro día
             ventasCargadas = ventas;
             renderCierre(resumirVentas(ventas));
@@ -181,7 +186,7 @@ export function setupHistory({ onStockChanged } = {}) {
         }
     }
 
-    // Vendedora en un día anterior: solo el cierre (totales); el detalle de ventas es del día.
+    // Vendedora en un día anterior sin la función ventas_del_dia: solo el cierre (totales).
     async function cargarCierreAnterior(dia, carga) {
         ventasCargadas = [];
         const { data, error } = await supabase.rpc('cierre_de_caja', { p_local: state.currentLocal, p_dia: dia });
@@ -197,7 +202,7 @@ export function setupHistory({ onStockChanged } = {}) {
             cantidadReembolsos: Number(r.cantidad_reembolsos) || 0,
             reembolsos: Number(r.reembolsos) || 0
         });
-        ventasList.innerHTML = `<tr><td colspan="${COLUMNAS_TABLA}" class="table-message">El detalle de cada venta se ve solo el mismo día. Arriba tienes el cierre de caja de ese día.</td></tr>`;
+        ventasList.innerHTML = `<tr><td colspan="${COLUMNAS_TABLA}" class="table-message">Para ver las ventas de días anteriores falta una actualización de la base de datos (avísale al administrador). Arriba tienes el cierre de caja de ese día.</td></tr>`;
     }
 
     refreshHistoryBtn?.addEventListener('click', () => loadHistory());
