@@ -25,7 +25,7 @@
   "homepage": "https://github.com/DirdHL/kalo#readme",
   "dependencies": {
     "@supabase/supabase-js": "^2.117.2",
-    "chart.js": "4.6.1",
+    "chart.js": "4.6.2",
     "exceljs": "4.4.0",
     "jspdf": "4.2.1",
     "jspdf-autotable": "5.0.9"
