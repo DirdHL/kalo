@@ -19,7 +19,7 @@ jobs:
   deploy:
     environment:
       name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
+      url: ${{ steps.deployment.outputs.page_url || steps.reintento.outputs.page_url }}
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
@@ -52,6 +52,19 @@ jobs:
         with:
           path: './dist'
 
+      # A veces GitHub tarda unos segundos en registrar el artefacto recién subido y la
+      # publicación falla con "No artifacts named github-pages were found". Si pasa,
+      # se espera y se intenta una vez más; si falla de nuevo, el flujo queda en rojo.
       - name: Desplegar a GitHub Pages
         id: deployment
+        continue-on-error: true
+        uses: actions/deploy-pages@v5
+
+      - name: Esperar a que GitHub registre el artefacto
+        if: steps.deployment.outcome == 'failure'
+        run: sleep 45
+
+      - name: Desplegar a GitHub Pages (segundo intento)
+        id: reintento
+        if: steps.deployment.outcome == 'failure'
         uses: actions/deploy-pages@v5
