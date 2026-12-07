@@ -357,11 +357,25 @@
                         <h1>Estadísticas 📊</h1>
                         <p class="muted" id="statsSubtitle">Cómo le va al local, mes por mes</p>
                     </div>
-                    <div class="report-box" role="group" aria-labelledby="reportBoxTitle">
-                        <p class="report-box-title" id="reportBoxTitle">Descargar reporte en Excel</p>
-                        <div class="report-box-actions">
-                            <button type="button" id="exportStatsBtn" class="secondary-btn export-btn" title="Resumen, gráficos, productos, pérdidas, ventas e inventario del mes"><svg class="icon" aria-hidden="true"><use href="#icon-download"></use></svg><span class="export-label">Este mes</span></button>
-                            <button type="button" id="exportYearBtn" class="secondary-btn export-btn" title="Lo mismo, pero de todo el año, mes por mes"><svg class="icon" aria-hidden="true"><use href="#icon-download"></use></svg><span class="export-label">Todo el año</span></button>
+                    <div class="report-boxes">
+                        <div class="report-box" role="group" aria-labelledby="reportBoxTitle">
+                            <p class="report-box-title" id="reportBoxTitle">Descargar reporte en Excel</p>
+                            <div class="report-box-actions">
+                                <button type="button" id="exportStatsBtn" class="secondary-btn export-btn" title="Resumen, gráficos, productos, pérdidas, PNP, ventas e inventario del mes"><svg class="icon" aria-hidden="true"><use href="#icon-download"></use></svg><span class="export-label">Este mes</span></button>
+                                <button type="button" id="exportYearBtn" class="secondary-btn export-btn" title="Lo mismo, pero de todo el año, mes por mes"><svg class="icon" aria-hidden="true"><use href="#icon-download"></use></svg><span class="export-label">Todo el año</span></button>
+                            </div>
+                        </div>
+                        <!-- Lo entregado con el botón PNP (100% de descuento), entre dos fechas. -->
+                        <div class="report-box pnp-box" role="group" aria-labelledby="pnpBoxTitle">
+                            <p class="report-box-title" id="pnpBoxTitle">Entregado a la PNP</p>
+                            <div class="pnp-fechas">
+                                <label class="pnp-fecha">Desde <input type="date" id="pnpDesde" class="styled-input"></label>
+                                <label class="pnp-fecha">Hasta <input type="date" id="pnpHasta" class="styled-input"></label>
+                            </div>
+                            <div class="report-box-actions">
+                                <button type="button" id="pnpPdfBtn" class="secondary-btn export-btn" title="PDF con todo lo entregado a la PNP entre esas fechas: productos y cada entrega"><svg class="icon" aria-hidden="true"><use href="#icon-download"></use></svg><span class="export-label">PDF</span></button>
+                                <button type="button" id="pnpExcelBtn" class="secondary-btn export-btn" title="Lo mismo en Excel"><svg class="icon" aria-hidden="true"><use href="#icon-download"></use></svg><span class="export-label">Excel</span></button>
+                            </div>
                         </div>
                     </div>
                 </div>
@@ -390,10 +404,10 @@
                         <p class="stat-value" id="statMargen">S/ 0.00</p>
                         <p class="stat-detail">Lo que queda después de pagar la mercadería</p>
                     </div>
-                    <div class="stat-card">
-                        <h3 class="stat-title">Descuentos</h3>
-                        <p class="stat-value" id="statDescuentos">S/ 0.00</p>
-                        <p class="stat-detail">Rebajas dadas al cobrar</p>
+                    <div class="stat-card stat-card-pnp">
+                        <h3 class="stat-title">Entregado a la PNP</h3>
+                        <p class="stat-value" id="statPnp">S/ 0.00</p>
+                        <p class="stat-detail" id="statPnpDetalle">0 entregas</p>
                     </div>
                     <div class="stat-card stat-card-refunds">
                         <h3 class="stat-title">Reembolsos</h3>

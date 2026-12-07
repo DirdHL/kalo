@@ -1,5 +1,5 @@
 // Reporte profesional en Excel: cálculos (puros) + armado del libro con ExcelJS + gráficos.
-import { roundMoney, resumirVentas, estadoVencimiento, parseLocalDate, nombreCorto, toDateInputValue, toMonthInputValue, formatMoney, montosDeVenta, resumirMovimientos, detalleMovimiento } from "./utils.js";
+import { roundMoney, resumirVentas, estadoVencimiento, parseLocalDate, nombreCorto, toDateInputValue, toMonthInputValue, formatMoney, montosDeVenta, resumirMovimientos, detalleMovimiento, esVentaPNP, resumirPnp } from "./utils.js";
 import { localPorId } from "./constants.js";
 
 export const NOMBRES_MESES = ['Enero', 'Febrero', 'Marzo', 'Abril', 'Mayo', 'Junio', 'Julio', 'Agosto', 'Setiembre', 'Octubre', 'Noviembre', 'Diciembre'];
@@ -251,9 +251,11 @@ export function calcularReporte({ ventas = [], ventasPrevias = [], productos = [
         const total = Number(venta.total) || 0;
         const costo = Number(venta.costo_total) || 0;
         const { efectivo, yape } = montosDeVenta(venta); // en "Efectivo + Yape", cuánto entró por cada lado
+        const pnp = esVentaPNP(venta);
         return {
             id: venta.id, fecha: new Date(venta.fecha), local: nombreLocal(venta.local),
-            vendedora: nombreCorto(venta.creado_por_email) || '—', metodo: metodoTexto(venta.metodo_pago),
+            // "PNP" en Método: así se filtran en la hoja Ventas (se guardan como efectivo S/ 0.00).
+            vendedora: nombreCorto(venta.creado_por_email) || '—', metodo: pnp ? 'PNP' : metodoTexto(venta.metodo_pago), pnp,
             productos: resumenDeItems(venta),
             subtotal: roundMoney(venta.subtotal == null ? total + (Number(venta.descuento) || 0) : Number(venta.subtotal) || 0),
             descuento: roundMoney(Number(venta.descuento) || 0), total: roundMoney(total),
@@ -382,6 +384,11 @@ export function calcularReporte({ ventas = [], ventasPrevias = [], productos = [
     const topMargen = [...listaProductos].sort((a, b) => b.margen - a.margen)[0];
     if (topMargen && topMargen.margen > 0) destacados.push(`Producto que más ganancia dejó: ${topMargen.producto} (${formatMoney(topMargen.margen)} de ganancia).`);
     if (multi && listaLocales[0]) destacados.push(`Local con más ventas: ${listaLocales[0].local} (${pctTexto(listaLocales[0].participacion)} del total).`);
+    const pnp = resumirPnp(ventas);
+    if (pnp.totales.entregas > 0) {
+        const n = pnp.totales.entregas;
+        destacados.push(`Entregado a la PNP: ${formatMoney(pnp.totales.valor)} a precio de venta, en ${n} ${n === 1 ? 'venta' : 'ventas'} (ver la hoja "PNP").`);
+    }
     if (perdidas.totalReales > 0) destacados.push(`Pérdidas reales: ${formatMoney(perdidas.totalReales)} (ver la hoja "Pérdidas y alertas").`);
     if (resumenMov.compras > 0) destacados.push(`Compras registradas: ${resumenMov.unidadesCompradas} unidades, ${formatMoney(resumenMov.valorCompras)} a precio de compra (ver la hoja "Compras y mermas").`);
 
@@ -394,7 +401,7 @@ export function calcularReporte({ ventas = [], ventasPrevias = [], productos = [
         productos: listaProductos, categorias: listaCategorias, locales: listaLocales, vendedoras: listaVendedoras,
         metodos: [{ metodo: 'Efectivo', monto: totales.efectivo }, { metodo: 'Yape / Plin', monto: totales.yape }],
         detalle, reembolsos: listaReembolsos, perdidas, inventario, destacados,
-        movimientos: listaMovimientos, resumenMovimientos: resumenMov, conMovimientos
+        movimientos: listaMovimientos, resumenMovimientos: resumenMov, conMovimientos, pnp
     };
 }
 
@@ -428,6 +435,247 @@ const BORDES = { top: borde, left: borde, bottom: borde, right: borde };
 const relleno = argb => ({ type: 'pattern', pattern: 'solid', fgColor: { argb } });
 const fuente = (extra = {}) => ({ name: 'Calibri', size: 11, color: { argb: COLOR.texto }, ...extra });
 const COLOR_YAPE = 'FF742F96'; // el morado de Yape / Plin en Historial
+// El amarillo del botón PNP de la caja.
+const COLOR_PNP = 'FFE0B000';
+const COLOR_PNP_FONDO = 'FFFFD84D';
+const COLOR_PNP_CLARO = 'FFFFF6D1';
+const COLOR_PNP_TEXTO = 'FF5C4700';
+
+// --- Herramientas para armar hojas (las usan el reporte del mes y el de la PNP) ---
+
+// Hoja con la franja de título (verde) y subtítulo (teal). pie: texto del pie de página impreso.
+function crearHoja(wb, nombre, { color, anchos, titulo, subtitulo, pie, horizontal = true }) {
+    const ws = wb.addWorksheet(nombre, {
+        properties: { tabColor: { argb: color } },
+        views: [{ showGridLines: false }],
+        pageSetup: {
+            paperSize: 9, orientation: horizontal ? 'landscape' : 'portrait', fitToPage: true, fitToWidth: 1, fitToHeight: 0,
+            margins: { left: 0.4, right: 0.4, top: 0.5, bottom: 0.6, header: 0.3, footer: 0.3 }
+        },
+        headerFooter: { oddFooter: `&L&8Kalo · ${pie}&R&8Página &P de &N` }
+    });
+    ws.columns = anchos.map(width => ({ width }));
+    const n = anchos.length;
+    ws.mergeCells(1, 1, 1, n);
+    const t = ws.getCell(1, 1);
+    t.value = titulo;
+    t.font = fuente({ size: 16, bold: true, color: { argb: COLOR.blanco } });
+    t.fill = relleno(COLOR.verde);
+    t.alignment = { vertical: 'middle', indent: 1 };
+    ws.getRow(1).height = 32;
+    ws.mergeCells(2, 1, 2, n);
+    const s = ws.getCell(2, 1);
+    s.value = subtitulo;
+    s.font = fuente({ size: 11, color: { argb: COLOR.blanco } });
+    s.fill = relleno(COLOR.teal);
+    s.alignment = { vertical: 'middle', indent: 1 };
+    ws.getRow(2).height = 20;
+    return ws;
+}
+
+function nota(ws, fila, texto, columnas) {
+    ws.mergeCells(fila, 1, fila, columnas);
+    const c = ws.getCell(fila, 1);
+    c.value = texto;
+    c.font = fuente({ size: 9, italic: true, color: { argb: COLOR.gris } });
+    c.alignment = { wrapText: true, vertical: 'top' };
+    return fila + 1;
+}
+
+function seccion(ws, fila, texto, columnas) {
+    ws.mergeCells(fila, 1, fila, columnas);
+    const c = ws.getCell(fila, 1);
+    c.value = texto;
+    c.font = fuente({ size: 13, bold: true, color: { argb: COLOR.teal } });
+    c.border = { bottom: { style: 'medium', color: { argb: COLOR.ambar } } };
+    ws.getRow(fila).height = 22;
+    return fila + 1;
+}
+
+// Tabla con encabezado, filas en cebra, totales y (opcional) filtro y encabezado fijo.
+// Por columna: unir (ocupa varias celdas, p. ej. un nombre largo) y relleno (color de esa celda).
+function tabla(ws, fila, columnas, filas, { totales = null, filtro = true, congelar = true, vacio = 'Sin casos en este periodo.', barra = null } = {}) {
+    const inicio = [];
+    let siguiente = 1;
+    for (const col of columnas) {
+        inicio.push(siguiente);
+        siguiente += col.unir || 1;
+    }
+    const ancho = siguiente - 1;
+    // Las celdas unidas comparten el estilo de la primera: se une antes de dar formato.
+    const celda = (r, i) => {
+        if ((columnas[i].unir || 1) > 1) ws.mergeCells(r, inicio[i], r, inicio[i] + columnas[i].unir - 1);
+        return ws.getCell(r, inicio[i]);
+    };
+    columnas.forEach((col, i) => {
+        const c = celda(fila, i);
+        c.value = col.titulo;
+        c.font = fuente({ size: 10, bold: true, color: { argb: COLOR.blanco } });
+        c.fill = relleno(COLOR.teal);
+        c.border = BORDES;
+        c.alignment = { vertical: 'middle', horizontal: col.formato ? 'center' : 'left', wrapText: true };
+    });
+    ws.getRow(fila).height = 30;
+    if (!filas.length) {
+        ws.mergeCells(fila + 1, 1, fila + 1, ancho);
+        const c = ws.getCell(fila + 1, 1);
+        c.value = vacio;
+        c.font = fuente({ size: 10, italic: true, color: { argb: COLOR.gris } });
+        c.border = BORDES;
+        return fila + 3;
+    }
+    filas.forEach((obj, idx) => {
+        const estiloFila = obj.__estilo || {};
+        columnas.forEach((col, i) => {
+            const c = celda(fila + 1 + idx, i);
+            const valor = col.valor ? col.valor(obj) : obj[col.clave];
+            c.value = valor === undefined ? null : valor;
+            if (col.formato) c.numFmt = FMT[col.formato] || col.formato;
+            c.border = BORDES;
+            c.alignment = { vertical: 'top', horizontal: col.formato ? 'right' : 'left', wrapText: Boolean(col.ajustar) };
+            c.font = fuente({ size: 10, ...(estiloFila.font || {}), ...(col.fuente ? col.fuente(obj) || {} : {}) });
+            const fondo = col.relleno?.(obj) || estiloFila.fill || (idx % 2 === 1 ? COLOR.cebra : null);
+            if (fondo) c.fill = relleno(fondo);
+        });
+    });
+    let ultima = fila + filas.length;
+    if (totales) {
+        columnas.forEach((col, i) => {
+            const c = celda(ultima + 1, i);
+            const valor = i === 0 && totales[col.clave] === undefined ? 'TOTAL' : totales[col.clave];
+            c.value = valor === undefined ? null : valor;
+            if (col.formato && typeof valor === 'number') c.numFmt = FMT[col.formato] || col.formato;
+            c.font = fuente({ size: 10, bold: true });
+            c.fill = relleno(COLOR.ambarClaro);
+            c.border = { ...BORDES, top: { style: 'medium', color: { argb: COLOR.teal } } };
+            c.alignment = { horizontal: col.formato ? 'right' : 'left' };
+        });
+        ultima++;
+    }
+    if (barra) {
+        const columna = inicio[columnas.findIndex(col => col.clave === barra)];
+        const letra = ws.getColumn(columna).letter;
+        ws.addConditionalFormatting({
+            ref: `${letra}${fila + 1}:${letra}${fila + filas.length}`,
+            rules: [{ type: 'dataBar', priority: 1, cfvo: [{ type: 'num', value: 0 }, { type: 'max' }], color: { argb: 'FF6FB7AE' }, gradient: false }]
+        });
+    }
+    if (filtro) ws.autoFilter = { from: { row: fila, column: 1 }, to: { row: fila + filas.length, column: ancho } };
+    if (congelar) ws.views = [{ state: 'frozen', ySplit: fila, showGridLines: false }];
+    return ultima + 2;
+}
+
+// --- Hoja "PNP": lo entregado a la PNP (botón PNP, 100% de descuento) y los otros descuentos ---
+// pnp: resultado de resumirPnp. Va en el reporte del mes/año y en el Excel de la PNP por fechas.
+export function agregarHojaPnp(wb, pnp, { subtitulo, pie, multi = false } = {}) {
+    const t = pnp.totales;
+    const o = pnp.totalOtros;
+    const local = multi ? [{ titulo: 'Local', clave: 'local' }] : [];
+    const columnas = multi ? 9 : 8;
+    const unir = multi ? 4 : 3; // el nombre (concepto, mes o producto) ocupa Fecha, Hora y Productos
+    const ws = crearHoja(wb, 'PNP', {
+        color: COLOR_PNP, titulo: 'Entregado a la PNP', subtitulo, pie,
+        anchos: [11, 8, ...(multi ? [15] : []), 50, 13, 14, 14, 16, 10]
+    });
+    let f = nota(ws, 3, 'Ventas hechas con el botón PNP (100% de descuento): no se cobró nada. Valor: lo entregado a precio de venta. Costo: lo que pagó la tienda por esa mercadería (precio de compra; "—" = producto sin precio de compra registrado). No se cuentan las ventas reembolsadas.', columnas);
+    ws.getRow(3).height = 26; // Excel no agranda solo una fila con celdas unidas
+
+    // Resumen: un dato por fila, en grande.
+    f = seccion(ws, f + 1, 'Resumen', columnas);
+    const resumen = [
+        ['Entregas a la PNP (ventas)', t.entregas, FMT.entero],
+        ['Unidades entregadas', t.unidades, FMT.entero],
+        ['Valor a precio de venta (lo que no se cobró)', t.valor, FMT.moneda],
+        ['Costo para la tienda (precio de compra)', t.costo, FMT.monedaRaya],
+        ...(o.ventas ? [[`Otros descuentos: ${o.ventas} ${o.ventas === 1 ? 'venta cobrada' : 'ventas cobradas'} en parte (ver abajo)`, o.descuento, FMT.moneda]] : [])
+    ];
+    resumen.forEach(([texto, valor, formato], i) => {
+        ws.mergeCells(f, 1, f, unir);
+        ws.mergeCells(f, unir + 1, f, unir + 2);
+        const etiqueta = ws.getCell(f, 1);
+        etiqueta.value = texto;
+        etiqueta.font = fuente({ size: 11, bold: i === 2 });
+        const v = ws.getCell(f, unir + 1);
+        v.value = valor;
+        v.numFmt = formato;
+        v.font = fuente({ size: 13, bold: true, color: { argb: i === 2 ? COLOR_PNP_TEXTO : COLOR.texto } });
+        for (const c of [etiqueta, v]) {
+            c.fill = relleno(i === 2 ? COLOR_PNP_CLARO : COLOR.crema);
+            c.border = BORDES;
+            c.alignment = { vertical: 'middle', horizontal: c === v ? 'right' : 'left', indent: c === v ? 0 : 1 };
+        }
+        ws.getRow(f).height = 22;
+        f++;
+    });
+    f++;
+
+    const columnasResumen = titulo => [
+        { titulo, clave: 'nombre', unir, ajustar: true },
+        { titulo: 'Unidades', clave: 'unidades', formato: 'entero' },
+        { titulo: 'Valor (precio de venta)', clave: 'valor', formato: 'moneda' },
+        { titulo: 'Costo (precio de compra)', clave: 'costo', formato: 'monedaRaya' }
+    ];
+    const totalesPnp = { nombre: 'TOTAL', unidades: t.unidades, valor: t.valor, costo: t.costo };
+
+    // Por mes, solo si las entregas son de más de un mes.
+    if (pnp.porMes.length > 1) {
+        f = seccion(ws, f, 'Por mes', columnas);
+        f = tabla(ws, f, [...columnasResumen('Mes'), { titulo: 'Entregas', clave: 'entregas', formato: 'entero' }],
+            pnp.porMes.map(mes => {
+                const [anio, numero] = mes.clave.split('-').map(Number);
+                return { ...mes, nombre: `${NOMBRES_MESES[numero - 1]} ${anio}` };
+            }),
+            { filtro: false, congelar: false, totales: { ...totalesPnp, entregas: t.entregas } });
+    }
+
+    f = seccion(ws, f, 'Productos entregados', columnas);
+    f = tabla(ws, f, columnasResumen('Producto'), pnp.productos.map(p => ({ ...p, nombre: p.producto })), {
+        filtro: false, congelar: false, vacio: 'No se entregó nada a la PNP en este periodo.',
+        totales: pnp.productos.length ? {
+            ...totalesPnp,
+            // A precio de lista de cada producto: puede diferir unos céntimos del total de las ventas.
+            valor: roundMoney(pnp.productos.reduce((s, p) => s + p.valor, 0)),
+            costo: roundMoney(pnp.productos.reduce((s, p) => s + p.costo, 0))
+        } : null
+    });
+
+    f = seccion(ws, f, 'Cada entrega (se puede filtrar por fecha)', columnas);
+    const numero = r => (Number.isFinite(Number(r.id)) ? Number(r.id) : r.id);
+    f = tabla(ws, f, [
+        { titulo: 'Fecha', valor: r => fechaExcel(r.fecha), formato: 'fecha' },
+        { titulo: 'Hora', valor: r => fechaExcel(r.fecha), formato: 'hora' },
+        ...local,
+        { titulo: 'Productos', clave: 'productos', ajustar: true },
+        { titulo: 'Unidades', clave: 'unidades', formato: 'entero' },
+        { titulo: 'Valor (precio de venta)', clave: 'valor', formato: 'moneda', fuente: () => ({ bold: true }) },
+        { titulo: 'Costo (precio de compra)', clave: 'costo', formato: 'monedaRaya' },
+        { titulo: 'Atendió', clave: 'vendedora' },
+        { titulo: 'N° venta', valor: numero, formato: 'entero' }
+    ], pnp.entregas.map(e => ({ ...e, local: nombreLocal(e.local) })), {
+        congelar: false, vacio: 'No hubo entregas a la PNP en este periodo.',
+        totales: pnp.entregas.length ? { productos: `${t.entregas} ${t.entregas === 1 ? 'entrega' : 'entregas'}`, unidades: t.unidades, valor: t.valor, costo: t.costo } : null
+    });
+
+    // Ventas con un descuento que no es PNP (de cuando la caja tenía 25%, 50%... o un monto).
+    if (pnp.otros.length) {
+        f = seccion(ws, f, 'Otros descuentos (ventas cobradas en parte)', columnas);
+        tabla(ws, f, [
+            { titulo: 'Fecha', valor: r => fechaExcel(r.fecha), formato: 'fecha' },
+            { titulo: 'Hora', valor: r => fechaExcel(r.fecha), formato: 'hora' },
+            ...local,
+            { titulo: 'Productos', clave: 'productos', ajustar: true },
+            { titulo: 'Precio normal', clave: 'subtotal', formato: 'moneda' },
+            { titulo: 'Descuento', clave: 'descuento', formato: 'moneda', fuente: () => ({ bold: true }) },
+            { titulo: 'Cobrado', clave: 'cobrado', formato: 'moneda' },
+            { titulo: 'Atendió', clave: 'vendedora' },
+            { titulo: 'N° venta', valor: numero, formato: 'entero' }
+        ], pnp.otros.map(e => ({ ...e, local: nombreLocal(e.local) })), {
+            filtro: false, congelar: false,
+            totales: { productos: `${o.ventas} ${o.ventas === 1 ? 'venta' : 'ventas'}`, subtotal: o.subtotal, descuento: o.descuento, cobrado: o.cobrado }
+        });
+    }
+    return ws;
+}
 
 export function construirExcel(ExcelJS, m, graficos = {}) {
     const wb = new ExcelJS.Workbook();
@@ -439,117 +687,8 @@ export function construirExcel(ExcelJS, m, graficos = {}) {
     wb.company = 'Kalo';
     const generado = `${m.generadoEn.toLocaleDateString('es-PE')} a las ${m.generadoEn.toLocaleTimeString('es-PE', { hour: '2-digit', minute: '2-digit' })}`;
     const nombreSerie = m.periodo === 'anio' ? 'Por mes' : 'Por día';
-
-    function hoja(nombre, { color, anchos, titulo, subtitulo, horizontal = true }) {
-        const ws = wb.addWorksheet(nombre, {
-            properties: { tabColor: { argb: color } },
-            views: [{ showGridLines: false }],
-            pageSetup: {
-                paperSize: 9, orientation: horizontal ? 'landscape' : 'portrait', fitToPage: true, fitToWidth: 1, fitToHeight: 0,
-                margins: { left: 0.4, right: 0.4, top: 0.5, bottom: 0.6, header: 0.3, footer: 0.3 }
-            },
-            headerFooter: { oddFooter: `&L&8Kalo · ${m.titulo} · ${m.alcanceNombre}&R&8Página &P de &N` }
-        });
-        ws.columns = anchos.map(width => ({ width }));
-        const n = anchos.length;
-        ws.mergeCells(1, 1, 1, n);
-        const t = ws.getCell(1, 1);
-        t.value = titulo;
-        t.font = fuente({ size: 16, bold: true, color: { argb: COLOR.blanco } });
-        t.fill = relleno(COLOR.verde);
-        t.alignment = { vertical: 'middle', indent: 1 };
-        ws.getRow(1).height = 32;
-        ws.mergeCells(2, 1, 2, n);
-        const s = ws.getCell(2, 1);
-        s.value = subtitulo || `${m.titulo} · ${m.alcanceNombre}`;
-        s.font = fuente({ size: 11, color: { argb: COLOR.blanco } });
-        s.fill = relleno(COLOR.teal);
-        s.alignment = { vertical: 'middle', indent: 1 };
-        ws.getRow(2).height = 20;
-        return ws;
-    }
-
-    function nota(ws, fila, texto, columnas) {
-        ws.mergeCells(fila, 1, fila, columnas);
-        const c = ws.getCell(fila, 1);
-        c.value = texto;
-        c.font = fuente({ size: 9, italic: true, color: { argb: COLOR.gris } });
-        c.alignment = { wrapText: true, vertical: 'top' };
-        return fila + 1;
-    }
-
-    function seccion(ws, fila, texto, columnas) {
-        ws.mergeCells(fila, 1, fila, columnas);
-        const c = ws.getCell(fila, 1);
-        c.value = texto;
-        c.font = fuente({ size: 13, bold: true, color: { argb: COLOR.teal } });
-        c.border = { bottom: { style: 'medium', color: { argb: COLOR.ambar } } };
-        ws.getRow(fila).height = 22;
-        return fila + 1;
-    }
-
-    // Tabla con encabezado, filas en cebra, totales y (opcional) filtro y encabezado fijo.
-    function tabla(ws, fila, columnas, filas, { totales = null, filtro = true, congelar = true, vacio = 'Sin casos en este periodo.', barra = null } = {}) {
-        const encabezado = ws.getRow(fila);
-        columnas.forEach((col, i) => {
-            const c = encabezado.getCell(i + 1);
-            c.value = col.titulo;
-            c.font = fuente({ size: 10, bold: true, color: { argb: COLOR.blanco } });
-            c.fill = relleno(COLOR.teal);
-            c.border = BORDES;
-            c.alignment = { vertical: 'middle', horizontal: col.formato ? 'center' : 'left', wrapText: true };
-        });
-        encabezado.height = 30;
-        if (!filas.length) {
-            ws.mergeCells(fila + 1, 1, fila + 1, columnas.length);
-            const c = ws.getCell(fila + 1, 1);
-            c.value = vacio;
-            c.font = fuente({ size: 10, italic: true, color: { argb: COLOR.gris } });
-            c.border = BORDES;
-            return fila + 3;
-        }
-        filas.forEach((obj, idx) => {
-            const r = ws.getRow(fila + 1 + idx);
-            const estiloFila = obj.__estilo || {};
-            columnas.forEach((col, i) => {
-                const c = r.getCell(i + 1);
-                const valor = col.valor ? col.valor(obj) : obj[col.clave];
-                c.value = valor === undefined ? null : valor;
-                if (col.formato) c.numFmt = FMT[col.formato] || col.formato;
-                c.border = BORDES;
-                c.alignment = { vertical: 'top', horizontal: col.formato ? 'right' : 'left', wrapText: Boolean(col.ajustar) };
-                c.font = fuente({ size: 10, ...(estiloFila.font || {}), ...(col.fuente ? col.fuente(obj) || {} : {}) });
-                if (estiloFila.fill) c.fill = relleno(estiloFila.fill);
-                else if (idx % 2 === 1) c.fill = relleno(COLOR.cebra);
-            });
-        });
-        let ultima = fila + filas.length;
-        if (totales) {
-            const r = ws.getRow(ultima + 1);
-            columnas.forEach((col, i) => {
-                const c = r.getCell(i + 1);
-                const valor = i === 0 && totales[col.clave] === undefined ? 'TOTAL' : totales[col.clave];
-                c.value = valor === undefined ? null : valor;
-                if (col.formato && typeof valor === 'number') c.numFmt = FMT[col.formato] || col.formato;
-                c.font = fuente({ size: 10, bold: true });
-                c.fill = relleno(COLOR.ambarClaro);
-                c.border = { ...BORDES, top: { style: 'medium', color: { argb: COLOR.teal } } };
-                c.alignment = { horizontal: col.formato ? 'right' : 'left' };
-            });
-            ultima++;
-        }
-        if (barra) {
-            const columna = columnas.findIndex(col => col.clave === barra) + 1;
-            const letra = ws.getColumn(columna).letter;
-            ws.addConditionalFormatting({
-                ref: `${letra}${fila + 1}:${letra}${fila + filas.length}`,
-                rules: [{ type: 'dataBar', priority: 1, cfvo: [{ type: 'num', value: 0 }, { type: 'max' }], color: { argb: 'FF6FB7AE' }, gradient: false }]
-            });
-        }
-        if (filtro) ws.autoFilter = { from: { row: fila, column: 1 }, to: { row: fila + filas.length, column: columnas.length } };
-        if (congelar) ws.views = [{ state: 'frozen', ySplit: fila, showGridLines: false }];
-        return ultima + 2;
-    }
+    const alcance = `${m.titulo} · ${m.alcanceNombre}`;
+    const hoja = (nombre, opciones) => crearHoja(wb, nombre, { ...opciones, subtitulo: opciones.subtitulo || alcance, pie: alcance });
 
     // ----- Resumen -----
     const resumen = hoja('Resumen', {
@@ -561,6 +700,8 @@ export function construirExcel(ExcelJS, m, graficos = {}) {
     resumen.getCell(3, 1).font = fuente({ size: 9, italic: true, color: { argb: COLOR.gris } });
 
     const t = m.totales;
+    const pnp = m.pnp;
+    const ventasTexto = n => `${n} ${n === 1 ? 'venta' : 'ventas'}`;
     const variacionTexto = (clave, mejorSiSube) => {
         if (!m.anteriores) return { texto: `Sin datos de ${m.tituloAnterior}`, color: COLOR.gris };
         const anterior = m.anteriores[clave];
@@ -575,7 +716,15 @@ export function construirExcel(ExcelJS, m, graficos = {}) {
         { titulo: 'Ganancia', valor: t.margen, fmt: FMT.moneda, color: COLOR.verdeOk, detalle: { texto: `${pctTexto(t.margenPct)} de las ventas`, color: COLOR.gris } },
         { titulo: 'Número de ventas', valor: t.cantidad, fmt: FMT.entero, color: COLOR.texto, detalle: variacionTexto('cantidad', true) },
         { titulo: 'Ticket promedio', valor: t.ticket, fmt: FMT.moneda, color: COLOR.texto, detalle: variacionTexto('ticket', true) },
-        { titulo: 'Descuentos otorgados', valor: t.descuentos, fmt: FMT.moneda, color: 'FF9A5908', detalle: { texto: `${t.conDescuento} ventas con descuento`, color: COLOR.gris } },
+        {
+            titulo: 'Entregado a la PNP', valor: pnp.totales.valor, fmt: FMT.moneda, color: 'FF9A5908',
+            detalle: {
+                texto: pnp.otros.length
+                    ? `${ventasTexto(pnp.totales.entregas)} · otros descuentos: ${formatMoney(pnp.totalOtros.descuento)}`
+                    : `${ventasTexto(pnp.totales.entregas)} · ver la hoja "PNP"`,
+                color: COLOR.gris
+            }
+        },
         { titulo: 'Pérdidas reales', valor: m.perdidas.totalReales, fmt: FMT.moneda, color: COLOR.rojo, detalle: { texto: 'Bajo costo + vencidos + mermas', color: COLOR.gris } }
     ];
     tarjetas.forEach((tarjeta, i) => {
@@ -671,8 +820,9 @@ export function construirExcel(ExcelJS, m, graficos = {}) {
         ['Mermas registradas: vencidos, dañados u otros (a precio de compra)', p.totalMermas, `${unidadesDe(p.mermas)} unidades`, true],
         ['Consumo del local: agua para la cafetera (a precio de compra)', p.totalConsumo, `${unidadesDe(p.consumo)} unidades`, false],
         ['Mercadería que vence en 30 días (hoy)', p.totalPorVencer, `${p.porVencer.length} lotes`, false],
-        ['Descuentos otorgados', p.descuentos, `${p.conDescuento} ventas`, false],
-        ['Ventas reembolsadas (dinero devuelto)', p.reembolsos, `${p.cantidadReembolsos} ventas`, false],
+        ['Entregado a la PNP (100% de descuento, a precio de venta)', pnp.totales.valor, ventasTexto(pnp.totales.entregas), false],
+        ...(pnp.otros.length ? [['Otros descuentos (ventas cobradas en parte)', pnp.totalOtros.descuento, ventasTexto(pnp.totalOtros.ventas), false]] : []),
+        ['Ventas reembolsadas (dinero devuelto)', p.reembolsos, ventasTexto(p.cantidadReembolsos), false],
         ['Productos con stock bajo o agotado (hoy)', null, `${p.stockBajo.length} productos`, false]
     ];
     for (const [concepto, monto, casos, perdida] of lineasPerdidas) {
@@ -702,7 +852,8 @@ export function construirExcel(ExcelJS, m, graficos = {}) {
         ...(m.multi ? [['Locales', 'Comparación entre los tres locales.']] : []),
         ['Vendedoras', 'Ventas, descuentos y reembolsos por cuenta que cobró.'],
         ['Pérdidas y alertas', 'Ventas bajo costo, mercadería vencida o por vencer, stock bajo.'],
-        ['Ventas', 'Cada venta del periodo, una por fila, con el código de Yape / Plin (se puede filtrar).'],
+        ['PNP', 'Lo entregado a la PNP (100% de descuento): total, productos y cada entrega.'],
+        ['Ventas', 'Cada venta del periodo, una por fila, con el código de Yape / Plin (se puede filtrar; las de la PNP dicen "PNP").'],
         ['Reembolsos', 'Ventas reembolsadas: quién, cuándo y por qué.'],
         ['Compras y mermas', 'Mercadería que entró al stock y lo que salió sin venderse: quién y cuándo.'],
         ['Inventario', 'Foto del inventario al momento de descargar, valorizado.']
@@ -724,6 +875,7 @@ export function construirExcel(ExcelJS, m, graficos = {}) {
         'Ganancia: ventas menos lo que costó comprar esa mercadería. Todavía faltaría restar alquiler, sueldos y otros gastos.',
         'Ticket promedio: lo que gasta en promedio cada cliente (ventas ÷ número de ventas).',
         'Pérdidas reales: productos vendidos por debajo de lo que costaron, la mercadería vencida que sigue en stock y las mermas registradas (el agua de la cafetera va aparte: es consumo del local).',
+        'Entregado a la PNP: lo que se dio con el botón PNP (100% de descuento), a precio de venta. Lo que le costó a la tienda está en la hoja "PNP".',
         'Los montos de productos y categorías son antes de los descuentos del ticket; por eso pueden sumar un poco más que las ventas.',
         'Inventario y vencimientos muestran el estado al momento de descargar, no el del periodo elegido.'
     ];
@@ -856,7 +1008,8 @@ export function construirExcel(ExcelJS, m, graficos = {}) {
         { concepto: 'Mermas registradas: vencidos, dañados u otros (a precio de compra)', tipo: 'Pérdida real', casos: registrosDe(p.mermas), monto: p.totalMermas },
         { concepto: 'Consumo del local: agua para la cafetera (a precio de compra)', tipo: 'Consumo', casos: registrosDe(p.consumo), monto: p.totalConsumo },
         { concepto: 'Mercadería que vence en los próximos 30 días (a precio de compra)', tipo: 'En riesgo', casos: p.porVencer.length, monto: p.totalPorVencer },
-        { concepto: 'Descuentos otorgados', tipo: 'Se dejó de cobrar', casos: p.conDescuento, monto: p.descuentos },
+        { concepto: 'Entregado a la PNP (100% de descuento, a precio de venta)', tipo: 'Se dejó de cobrar', casos: pnp.totales.entregas, monto: pnp.totales.valor },
+        ...(pnp.otros.length ? [{ concepto: 'Otros descuentos (ventas cobradas en parte)', tipo: 'Se dejó de cobrar', casos: pnp.totalOtros.ventas, monto: pnp.totalOtros.descuento }] : []),
         { concepto: 'Ventas reembolsadas', tipo: 'Dinero devuelto', casos: p.cantidadReembolsos, monto: p.reembolsos }
     ], { filtro: false, congelar: false });
     f = seccion(perdHoja, f, 'Productos vendidos por debajo de su costo', 6);
@@ -904,14 +1057,23 @@ export function construirExcel(ExcelJS, m, graficos = {}) {
         { titulo: 'Estado', clave: 'estado', fuente: r => ({ bold: true, color: { argb: r.estado === 'Sin stock' ? COLOR.rojo : 'FF9A5908' } }) }
     ], p.stockBajo, { filtro: false, congelar: false, vacio: 'Ningún producto tiene stock bajo.' });
 
+    // ----- PNP -----
+    agregarHojaPnp(wb, pnp, { subtitulo: alcance, pie: alcance, multi: m.multi });
+
     // ----- Ventas (detalle) -----
+    const esPnpVigente = r => r.pnp && !r.reembolsada;
     const columnasVentas = [
         { titulo: 'N° venta', clave: 'id', formato: 'entero' },
         { titulo: 'Fecha', valor: r => fechaExcel(r.fecha), formato: 'fecha' },
         { titulo: 'Hora', valor: r => fechaExcel(r.fecha), formato: 'hora' },
         ...(m.multi ? [{ titulo: 'Local', clave: 'local' }] : []),
         { titulo: 'Vendedora', clave: 'vendedora' },
-        { titulo: 'Método', clave: 'metodo' },
+        // "PNP" en amarillo, como en Historial y en la caja.
+        {
+            titulo: 'Método', clave: 'metodo',
+            fuente: r => (esPnpVigente(r) ? { bold: true, color: { argb: COLOR_PNP_TEXTO } } : null),
+            relleno: r => (esPnpVigente(r) ? COLOR_PNP_FONDO : null)
+        },
         { titulo: 'Productos', clave: 'productos', ajustar: true },
         { titulo: 'Subtotal', clave: 'subtotal', formato: 'moneda' },
         { titulo: 'Descuento', clave: 'descuento', formato: 'moneda' },
@@ -927,7 +1089,8 @@ export function construirExcel(ExcelJS, m, graficos = {}) {
         color: COLOR.gris, titulo: 'Detalle de ventas',
         anchos: [10, 11, 7, ...(m.multi ? [15] : []), 16, 15, 52, 12, 11, 12, 12, 12, 15, 11, 11, 13]
     });
-    f = nota(ventasHoja, 3, 'Usa las flechas del encabezado para filtrar (por ejemplo, por método o estado). Las ventas reembolsadas aparecen en gris y no suman en el total. El código de Yape / Plin sirve para compararlo con los movimientos del celular.', columnasVentas.length);
+    f = nota(ventasHoja, 3, 'Usa las flechas del encabezado para filtrar (por ejemplo, por método o estado). Las ventas de la PNP dicen "PNP" en Método: filtra por "PNP" para ver solo esas (o abre la hoja "PNP"). Las ventas reembolsadas aparecen en gris y no suman en el total. El código de Yape / Plin sirve para compararlo con los movimientos del celular.', columnasVentas.length);
+    ventasHoja.getRow(3).height = 26; // la nota ocupa dos líneas
     const filasVentas = m.detalle.map(r => ({ ...r, id: Number.isFinite(Number(r.id)) ? Number(r.id) : r.id, __estilo: r.reembolsada ? { font: { color: { argb: COLOR.grisClaro }, italic: true } } : {} }));
     tabla(ventasHoja, f + 1, columnasVentas, filasVentas, {
         vacio: 'No hubo ventas en este periodo.',

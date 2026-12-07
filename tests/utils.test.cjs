@@ -203,3 +203,43 @@ test('detalleMovimiento deja cada registro listo para mostrar', () => {
     const anulado = u.detalleMovimiento({ tipo: 'compra', cantidad: 5, anulado_en: '2026-12-03T15:00:00Z', anulado_por_email: 'nuevohorizonte@gmail.com', motivo_anulacion: 'Eran 2' });
     assert.deepEqual([anulado.anulable, anulado.estado], [false, 'Anulado por nuevohorizonte: Eran 2']);
 });
+
+test('resumirPnp: lo entregado a la PNP aparte de los otros descuentos, sin reembolsadas ni ventas normales', () => {
+    const item = (producto_id, nombre, cantidad, precio_unitario, costo_unitario) => ({ producto_id, nombre, cantidad, precio_unitario, costo_unitario });
+    const ventas = [
+        // PNP de diciembre (llega primero pero es la más nueva)
+        { id: 5, fecha: '2026-12-02T15:00:00Z', subtotal: 7, descuento: 7, total: 0, costo_total: 3.4, creado_por_email: 'lasbrisas_kalo@gmail.com',
+            venta_items: [item(1, 'Agua_Cielo', 2, 2.5, 1.2), item(2, 'Galleta', 1, 2, 1)] },
+        // PNP de noviembre, venta antigua: solo tiene detalles
+        { id: 3, fecha: '2026-11-03T15:00:00Z', subtotal: null, descuento: 5, total: 0, costo_total: 2.4, creado_por_email: null,
+            detalles: [{ id: 1, nombre: 'Agua Cielo', qty: 2, precio_venta: 2.5, precio_compra: 1.2 }] },
+        // descuento parcial, de cuando la caja tenía 25 %, 50 %...
+        { id: 2, fecha: '2026-11-01T15:00:00Z', subtotal: 10, descuento: 2.5, total: 7.5, costo_total: 4, creado_por_email: 'caja1@kalo.pe',
+            venta_items: [item(3, 'Chicle', 20, 0.5, 0.2)] },
+        // PNP reembolsada: los productos volvieron al stock
+        { id: 4, fecha: '2026-11-20T15:00:00Z', subtotal: 2.5, descuento: 2.5, total: 0, costo_total: 1.2, estado: 'reembolsada',
+            venta_items: [item(1, 'Agua Cielo', 1, 2.5, 1.2)] },
+        { id: 1, fecha: '2026-11-01T14:00:00Z', subtotal: 5, descuento: 0, total: 5, costo_total: 2, venta_items: [item(1, 'Agua Cielo', 2, 2.5, 1.2)] }
+    ];
+    const r = u.resumirPnp(ventas);
+    assert.deepEqual(plain(r.totales), { entregas: 2, unidades: 5, valor: 12, costo: 5.8 });
+    assert.deepEqual(plain(r.entregas.map(e => [e.id, e.productos, e.unidades, e.valor, e.costo, e.vendedora])), [
+        [3, '2x Agua Cielo', 2, 5, 2.4, '—'],
+        [5, '2x Agua Cielo, 1x Galleta', 3, 7, 3.4, 'lasbrisas_kalo']
+    ], 'en orden de fecha');
+    assert.deepEqual(plain(r.productos), [
+        { producto: 'Agua Cielo', unidades: 4, valor: 10, costo: 4.8 },
+        { producto: 'Galleta', unidades: 1, valor: 2, costo: 1 }
+    ], 'el mismo producto suma aunque una de las ventas sea antigua');
+    assert.deepEqual(plain(r.porMes), [
+        { clave: '2026-11', entregas: 1, unidades: 2, valor: 5, costo: 2.4 },
+        { clave: '2026-12', entregas: 1, unidades: 3, valor: 7, costo: 3.4 }
+    ]);
+    assert.deepEqual(plain(r.otros.map(e => [e.id, e.subtotal, e.descuento, e.cobrado, e.vendedora])), [[2, 10, 2.5, 7.5, 'caja1']]);
+    assert.deepEqual(plain(r.totalOtros), { ventas: 1, unidades: 20, subtotal: 10, descuento: 2.5, cobrado: 7.5 });
+
+    const nada = u.resumirPnp([]);
+    assert.deepEqual(plain(nada.totales), { entregas: 0, unidades: 0, valor: 0, costo: 0 });
+    assert.deepEqual([nada.entregas.length, nada.productos.length, nada.porMes.length, nada.otros.length], [0, 0, 0, 0]);
+    assert.equal(u.resumirPnp(undefined).totales.entregas, 0);
+});

@@ -123,6 +123,7 @@ function fakeSupabase({ tables = {}, rpc = {}, fail = {} } = {}) {
         const match = row => q.filters.every(([op, key, value]) => {
             if (op === 'eq') return String(row[key]) === String(value);
             if (op === 'gte') return row[key] >= value;
+            if (op === 'gt') return row[key] > value;
             if (op === 'lt') return row[key] < value;
             if (op === 'in') return value.map(String).includes(String(row[key]));
             if (op === 'is') return value === null ? row[key] == null : row[key] === value;
@@ -156,6 +157,7 @@ function fakeSupabase({ tables = {}, rpc = {}, fail = {} } = {}) {
             update(values) { q.op = 'update'; q.payload = values; return api; },
             eq(key, value) { q.filters.push(['eq', key, value]); return api; },
             gte(key, value) { q.filters.push(['gte', key, value]); return api; },
+            gt(key, value) { q.filters.push(['gt', key, value]); return api; },
             lt(key, value) { q.filters.push(['lt', key, value]); return api; },
             in(key, value) { q.filters.push(['in', key, value]); return api; },
             is(key, value) { q.filters.push(['is', key, value]); return api; },

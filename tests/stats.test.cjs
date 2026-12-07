@@ -1,15 +1,19 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const ExcelJS = require('exceljs');
+const { jsPDF } = require('jspdf');
+const { autoTable } = require('jspdf-autotable');
 const { loadModule, utils, constants, rendered, fakeDocument, elements, fakeSupabase, plain } = require('./helpers.cjs');
 
 const { exports: reporte } = loadModule('reporte.js', { ...utils(), ...constants(), Date });
+const { exports: reporteDia } = loadModule('reporte-dia.js', { ...utils(), ...constants(), COLOR: reporte.COLOR, Date });
+const { exports: reportePnp } = loadModule('reporte-pnp.js', { ...utils(), ...constants(), ...reporte, RGB: reporteDia.RGB, pdfTexto: reporteDia.pdfTexto, Date });
 
 const LOCAL = 'LAS BRISAS';
 const STAT_IDS = ['statsView', 'statsMonth', 'statsMonthLabel', 'prevMonthBtn', 'nextMonthBtn', 'thisMonthBtn',
     'exportStatsBtn', 'exportYearBtn', 'reportBoxTitle', 'topProductsList', 'salesChart', 'chartEmpty',
-    'statsDaysList', 'statsDaysTotal', 'statVentas', 'statMargen', 'statDescuentos', 'statReembolsos',
-    'statReembolsosDetalle', 'statVentasDetalle'];
+    'statsDaysList', 'statsDaysTotal', 'statVentas', 'statMargen', 'statPnp', 'statPnpDetalle', 'statReembolsos',
+    'statReembolsosDetalle', 'statVentasDetalle', 'pnpDesde', 'pnpHasta', 'pnpPdfBtn', 'pnpExcelBtn'];
 
 // "Hoy" fijo para las pruebas: jueves 5 de noviembre de 2026, 10:00 (hora local).
 const HOY = () => new Date(2026, 10, 5, 10, 0);
@@ -30,12 +34,14 @@ function setupStats({ ventas = [], productos = [], month = '2026-10', rpc = {}, 
         customAlert: async message => { alerts.push(message); },
         ...constants(),
         ...reporte,
+        ...reportePnp,
         ...utils()
     });
     const stats = exports.setupStats({
         loadChart: async () => ({ default: FakeChart }),
         loadExcel: async () => ExcelJS,
-        descargar: async (contenido, nombre) => { files.push({ contenido, nombre }); },
+        loadPdf: async () => ({ jsPDF, autoTable }),
+        descargar: async (contenido, nombre, tipo) => { files.push({ contenido, nombre, tipo }); },
         ahora: HOY
     });
     ids.statsMonth.value = month;
@@ -83,7 +89,8 @@ test('muestra ganancia y reembolsos; el gráfico tiene barras de ventas y una l�
     await t.stats.calcularEstadisticas();
     assert.equal(t.ids.statVentas.textContent, 'S/ 10.00');
     assert.equal(t.ids.statMargen.textContent, 'S/ 6.00');
-    assert.equal(t.ids.statDescuentos.textContent, 'S/ 2.00');
+    assert.equal(t.ids.statPnp.textContent, 'S/ 0.00', 'un descuento parcial no es una entrega a la PNP');
+    assert.equal(t.ids.statPnpDetalle.textContent, '0 entregas · otros descuentos: S/ 2.00');
     assert.equal(t.ids.statReembolsos.textContent, 'S/ 8.00');
     assert.equal(t.ids.statReembolsosDetalle.textContent, '1 venta');
     const config = t.charts[0].config;
@@ -147,7 +154,7 @@ test('el reporte del mes pide ventas con su detalle, compara con el mes anterior
     assert.match(consultas[0].columns, /codigo_yape/, 'y el código de Yape de cada venta');
 
     const wb = await abrir(t.files[0]);
-    assert.deepEqual(wb.worksheets.map(ws => ws.name), ['Resumen', 'Por día', 'Productos', 'Categorías', 'Vendedoras', 'Pérdidas y alertas', 'Ventas', 'Reembolsos', 'Compras y mermas', 'Inventario']);
+    assert.deepEqual(wb.worksheets.map(ws => ws.name), ['Resumen', 'Por día', 'Productos', 'Categorías', 'Vendedoras', 'Pérdidas y alertas', 'PNP', 'Ventas', 'Reembolsos', 'Compras y mermas', 'Inventario']);
     const resumen = wb.getWorksheet('Resumen');
     assert.equal(resumen.getCell('A6').value, 12000, 'todas las ventas del mes, aunque pasen de 1000');
     assert.equal(resumen.getCell('A1').fill.fgColor.argb, 'FF233E3A', 'encabezado con el color de Kalo');
@@ -329,4 +336,98 @@ test('si la base todavía no tiene compras y mermas (falta 09), el reporte del m
     let aviso = false;
     wb.getWorksheet('Compras y mermas').eachRow(row => { if (/falta la actualización 09/.test(String(row.getCell(1).value))) aviso = true; });
     assert.ok(aviso);
+});
+
+// --- Entregado a la PNP ---
+const ventaPnp = (id, fecha, overrides = {}) => ventaConItems(id, fecha, { total: 0, descuento: 10, efectivo: 0, ...overrides });
+
+test('la tarjeta "Entregado a la PNP" suma solo las ventas PNP del mes', async () => {
+    const t = setupStats({ ventas: [
+        ventaPnp(1, '2026-10-05T15:00:00Z'),
+        ventaPnp(2, '2026-10-06T15:00:00Z', { descuento: 5 }),
+        ventaPnp(3, '2026-10-07T15:00:00Z', { estado: 'reembolsada' }),
+        sale(4, '2026-10-08T15:00:00Z', { total: 10 })
+    ] });
+    await t.stats.calcularEstadisticas();
+    assert.equal(t.ids.statPnp.textContent, 'S/ 15.00');
+    assert.equal(t.ids.statPnpDetalle.textContent, '2 entregas', 'la reembolsada no cuenta');
+    const vista = require('./helpers.cjs').read('index.html');
+    assert.match(vista, /<h3 class="stat-title">Entregado a la PNP<\/h3>/);
+    assert.doesNotMatch(vista, /id="statDescuentos"/);
+});
+
+test('las fechas de la PNP siguen al mes elegido y se pueden cambiar a mano', async () => {
+    const t = setupStats({ month: '2026-11' });
+    assert.deepEqual([t.ids.pnpDesde.value, t.ids.pnpHasta.value], ['2026-11-01', '2026-11-05'], 'al abrir: este mes hasta hoy');
+    assert.deepEqual([t.ids.pnpDesde.max, t.ids.pnpHasta.max], ['2026-11-05', '2026-11-05']);
+    await t.ids.prevMonthBtn.click();
+    assert.deepEqual([t.ids.pnpDesde.value, t.ids.pnpHasta.value], ['2026-10-01', '2026-10-31'], 'un mes pasado: completo');
+    t.ids.pnpHasta.value = '2026-11-05';
+    await t.stats.calcularEstadisticas();
+    assert.equal(t.ids.pnpHasta.value, '2026-11-05', 'volver a cargar el mismo mes no borra lo que se escribió');
+    await t.ids.nextMonthBtn.click();
+    assert.deepEqual([t.ids.pnpDesde.value, t.ids.pnpHasta.value], ['2026-11-01', '2026-11-05']);
+});
+
+test('PDF de la PNP: pide solo las ventas con descuento de esas fechas y lo descarga', () => withTimezone('America/Lima', async () => {
+    const t = setupStats({ ventas: [
+        ventaPnp(1, '2026-10-05T15:00:00Z'),
+        ventaPnp(2, '2026-11-04T15:00:00Z', { descuento: 7.5 }),
+        ventaPnp(3, '2026-11-06T15:00:00Z'),
+        ventaPnp(4, '2026-10-06T15:00:00Z', { local: 'LOS PINOS' }),
+        sale(5, '2026-10-08T15:00:00Z', { total: 10 })
+    ] });
+    t.ids.pnpDesde.value = '2026-10-01';
+    t.ids.pnpHasta.value = '2026-11-05';
+    await t.ids.pnpPdfBtn.click();
+    assert.deepEqual(t.alerts, []);
+    const consulta = t.supabase.calls.filter(c => c.table === 'ventas').at(-1);
+    assert.deepEqual(plain(consulta.filters), [
+        ['eq', 'local', LOCAL], ['gt', 'descuento', 0],
+        ['gte', 'fecha', '2026-10-01T05:00:00.000Z'], ['lt', 'fecha', '2026-11-06T05:00:00.000Z']
+    ], 'del 1 de octubre hasta el 5 de noviembre incluido');
+    assert.match(consulta.columns, /venta_items\(producto_id, nombre, cantidad, precio_unitario, costo_unitario\)/);
+    assert.equal(t.files.length, 1);
+    assert.equal(t.files[0].nombre, 'Kalo_PNP_Las-Brisas_2026-10-01_al_2026-11-05.pdf');
+    assert.equal(t.files[0].tipo, 'application/pdf');
+    const texto = Buffer.from(t.files[0].contenido).toString('latin1');
+    assert.equal(texto.slice(0, 5), '%PDF-');
+    assert.ok(texto.includes('S/ 17.50'), 'las dos entregas de Las Brisas en esas fechas: 10 + 7.50');
+    assert.equal(t.ids.pnpPdfBtn.disabled, false);
+    assert.equal(t.ids.pnpPdfBtn.textContent, 'PDF');
+}));
+
+test('Excel de la PNP: un archivo con la hoja "PNP"', async () => {
+    const t = setupStats({ ventas: [ventaPnp(1, '2026-10-05T15:00:00Z')] });
+    t.ids.pnpDesde.value = '2026-10-01';
+    t.ids.pnpHasta.value = '2026-10-31';
+    await t.ids.pnpExcelBtn.click();
+    assert.equal(t.files[0].nombre, 'Kalo_PNP_Las-Brisas_2026-10-01_al_2026-10-31.xlsx');
+    const wb = await abrir(t.files[0]);
+    assert.deepEqual(wb.worksheets.map(ws => ws.name), ['PNP']);
+    assert.equal(t.ids.pnpExcelBtn.textContent, 'Excel');
+});
+
+test('PNP: fechas al revés, vacías o sin entregas avisan y no descargan; "hasta" no pasa de hoy', async () => {
+    const t = setupStats({ ventas: [ventaPnp(1, '2026-11-02T15:00:00Z'), sale(2, '2026-10-08T15:00:00Z', { total: 10 })] });
+    t.ids.pnpDesde.value = '2026-11-03';
+    t.ids.pnpHasta.value = '2026-11-01';
+    await t.ids.pnpPdfBtn.click();
+    assert.match(t.alerts.at(-1), /"Desde" tiene que ser antes que "Hasta"/);
+    t.ids.pnpDesde.value = '';
+    await t.ids.pnpExcelBtn.click();
+    assert.match(t.alerts.at(-1), /Elige las dos fechas/);
+    t.ids.pnpDesde.value = '2026-10-01';
+    t.ids.pnpHasta.value = '2026-10-31';
+    await t.ids.pnpPdfBtn.click();
+    assert.equal(t.alerts.at(-1), 'No hubo entregas a la PNP del 1 de octubre de 2026 al 31 de octubre de 2026 en Las Brisas.');
+    assert.equal(t.files.length, 0);
+    assert.equal(t.supabase.calls.filter(c => c.table === 'ventas').length, 1, 'con fechas mal puestas ni siquiera consulta');
+
+    t.ids.pnpDesde.value = '2026-11-01';
+    t.ids.pnpHasta.value = '2026-12-31';
+    await t.ids.pnpPdfBtn.click();
+    assert.equal(t.files.length, 1);
+    assert.equal(t.files[0].nombre, 'Kalo_PNP_Las-Brisas_2026-11-01_al_2026-11-05.pdf', 'hasta hoy (5 de noviembre)');
+    assert.equal(t.ids.pnpPdfBtn.disabled, false);
 });

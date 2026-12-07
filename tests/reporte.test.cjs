@@ -113,7 +113,7 @@ test('pérdidas: bajo costo, vencido, por vencer y stock bajo', () => {
 test('el Excel tiene las hojas, cifras, formatos y enlaces esperados (y se puede volver a abrir)', async () => {
     const m = modelo();
     const wb = await releer(reporte.construirExcel(ExcelJS, m, { serie: PNG, top: PNG }));
-    assert.deepEqual(wb.worksheets.map(ws => ws.name), ['Resumen', 'Por día', 'Productos', 'Categorías', 'Vendedoras', 'Pérdidas y alertas', 'Ventas', 'Reembolsos', 'Compras y mermas', 'Inventario']);
+    assert.deepEqual(wb.worksheets.map(ws => ws.name), ['Resumen', 'Por día', 'Productos', 'Categorías', 'Vendedoras', 'Pérdidas y alertas', 'PNP', 'Ventas', 'Reembolsos', 'Compras y mermas', 'Inventario']);
     const resumen = wb.getWorksheet('Resumen');
     assert.equal(resumen.getCell('A1').value, 'KALO · Reporte de ventas');
     assert.equal(resumen.getCell('A2').value, 'Octubre 2026 · Las Brisas');
@@ -248,4 +248,78 @@ test('si no se pudieron leer las compras y mermas (falta 09), el Excel sale igua
     let sinDatos = false;
     vacio.getWorksheet('Compras y mermas').eachRow(row => { if (row.getCell(1).value === 'No hubo compras ni mermas registradas en este periodo.') sinDatos = true; });
     assert.ok(sinDatos);
+});
+
+// --- PNP: los jefes buscaban en el Excel lo entregado a la PNP ---
+const ventaPnp = { id: 105, fecha: '2026-10-14T17:00:00Z', local: 'LAS BRISAS', subtotal: 7.5, descuento: 7.5, total: 0, costo_total: 3.6, metodo_pago: 'Efectivo', efectivo: 0, yape: 0,
+    estado: null, creado_por_email: 'lasbrisas_kalo@gmail.com', venta_items: [item(1, 'Agua Cielo', 3, 2.5, 1.2)] };
+
+test('PNP en el modelo: total entregado, "PNP" como método y un destacado', () => {
+    const m = modelo({ ventas: [...ventas, ventaPnp] });
+    assert.deepEqual(plain(m.pnp.totales), { entregas: 1, unidades: 3, valor: 7.5, costo: 3.6 });
+    assert.deepEqual(plain(m.pnp.otros.map(o => [o.id, o.descuento])), [[102, 0.5]], 'la venta 102 tuvo un descuento parcial: no es PNP');
+    assert.equal(m.detalle.find(d => d.id === 105).metodo, 'PNP');
+    assert.equal(m.detalle.find(d => d.id === 102).metodo, 'Yape / Plin');
+    assert.ok(m.destacados.some(d => d === 'Entregado a la PNP: S/ 7.50 a precio de venta, en 1 venta (ver la hoja "PNP").'));
+    assert.equal(modelo().destacados.some(d => /PNP/.test(d)), false, 'sin entregas no se menciona');
+});
+
+test('el Excel del mes trae la hoja "PNP" y en "Ventas" se puede filtrar Método = PNP', async () => {
+    const wb = await releer(reporte.construirExcel(ExcelJS, modelo({ ventas: [...ventas, ventaPnp] })));
+    assert.deepEqual(wb.worksheets.map(ws => ws.name).slice(5, 8), ['Pérdidas y alertas', 'PNP', 'Ventas']);
+
+    const ventasWs = wb.getWorksheet('Ventas');
+    const pnp = buscarFila(ventasWs, 1, 105);
+    assert.equal(buscarFila(ventasWs, 1, 'N° venta').getCell(5).value, 'Método');
+    assert.equal(pnp.getCell(5).value, 'PNP', 'el filtro de la columna Método ofrece "PNP"');
+    assert.equal(pnp.getCell(5).fill.fgColor.argb, 'FFFFD84D', 'en amarillo, como el botón de la caja');
+    assert.equal(pnp.getCell(5).font.bold, true);
+    assert.notEqual(buscarFila(ventasWs, 1, 101).getCell(5).fill?.fgColor?.argb, 'FFFFD84D', 'las demás ventas no cambian');
+    assert.ok(ventasWs.autoFilter);
+    assert.match(String(ventasWs.getCell('A3').value), /filtra por "PNP"/);
+
+    const ws = wb.getWorksheet('PNP');
+    assert.equal(ws.getCell('A1').value, 'Entregado a la PNP');
+    assert.equal(ws.getCell('A2').value, 'Octubre 2026 · Las Brisas');
+    assert.deepEqual([
+        'Entregas a la PNP (ventas)', 'Unidades entregadas', 'Valor a precio de venta (lo que no se cobró)', 'Costo para la tienda (precio de compra)'
+    ].map(texto => buscarFila(ws, 1, texto).getCell(4).value), [1, 3, 7.5, 3.6]);
+    assert.equal(buscarFila(ws, 1, 'Otros descuentos: 1 venta cobrada en parte (ver abajo)').getCell(4).value, 0.5);
+    assert.deepEqual([4, 5, 6].map(c => buscarFila(ws, 1, 'Agua Cielo').getCell(c).value), [3, 7.5, 3.6], 'productos entregados');
+    let entrega = null;
+    let otro = null;
+    ws.eachRow(row => {
+        if (row.getCell(8).value === 105) entrega = row;
+        if (row.getCell(8).value === 102) otro = row;
+    });
+    assert.deepEqual([3, 4, 5, 6, 7].map(c => entrega.getCell(c).value), ['3x Agua Cielo', 3, 7.5, 3.6, 'lasbrisas_kalo']);
+    assert.equal(entrega.getCell(1).value.getTime(), Date.UTC(2026, 9, 14, 12, 0), 'fecha y hora de Perú');
+    assert.ok(ws.autoFilter, 'cada entrega se puede filtrar por fecha');
+    assert.deepEqual([3, 4, 5, 6].map(c => otro.getCell(c).value), ['2x Galleta, 3x Chicle', 2.5, 0.5, 2], 'otros descuentos: precio normal, descuento y cobrado');
+    assert.equal(ws.getCell('A1').isMerged, true);
+
+    const resumen = wb.getWorksheet('Resumen');
+    assert.deepEqual(['C9', 'C10', 'C11'].map(c => resumen.getCell(c).value), ['Entregado a la PNP', 7.5, '1 venta · otros descuentos: S/ 0.50']);
+    assert.equal(buscarFila(resumen, 1, 'Entregado a la PNP (100% de descuento, a precio de venta)').getCell(4).value, 7.5);
+    let enlace = null;
+    resumen.eachRow(row => row.eachCell(cell => { if (cell.value?.hyperlink === "#'PNP'!A1") enlace = cell; }));
+    assert.ok(enlace, 'el índice enlaza a la hoja PNP');
+    const perdidas = wb.getWorksheet('Pérdidas y alertas');
+    assert.deepEqual([3, 4].map(c => buscarFila(perdidas, 1, 'Entregado a la PNP (100% de descuento, a precio de venta)').getCell(c).value), [1, 7.5]);
+});
+
+test('hoja PNP sin entregas y con varios meses (reporte del año)', async () => {
+    const vacio = await releer(reporte.construirExcel(ExcelJS, modelo({ ventas: ventas.filter(v => v.id !== 102) })));
+    const ws = vacio.getWorksheet('PNP');
+    let avisos = 0;
+    ws.eachRow(row => { if (/^No (se entregó nada|hubo entregas) a la PNP en este periodo\.$/.test(String(row.getCell(1).value))) avisos++; });
+    assert.equal(avisos, 2);
+    assert.equal(buscarFila(ws, 1, 'Entregas a la PNP (ventas)').getCell(4).value, 0);
+    assert.equal(buscarFila(vacio.getWorksheet('Resumen'), 1, 'Otros descuentos (ventas cobradas en parte)'), null, 'sin otros descuentos no aparece esa línea');
+
+    const marzo = { ...ventaPnp, id: 106, fecha: '2026-03-02T15:00:00Z' };
+    const anual = await releer(reporte.construirExcel(ExcelJS, modelo({ periodo: 'anio', ventas: [...ventas, ventaPnp, marzo] })));
+    const hojaAnual = anual.getWorksheet('PNP');
+    assert.deepEqual([4, 5, 7].map(c => buscarFila(hojaAnual, 1, 'Marzo 2026').getCell(c).value), [3, 7.5, 1]);
+    assert.deepEqual([4, 5, 7].map(c => buscarFila(hojaAnual, 1, 'Octubre 2026').getCell(c).value), [3, 7.5, 1]);
 });

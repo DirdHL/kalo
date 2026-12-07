@@ -135,13 +135,13 @@ function tarjetasCierre(r) {
 // ---------------------------------------------------------------------------
 // PDF (jsPDF + jspdf-autotable), A4 vertical, se descarga directo
 // ---------------------------------------------------------------------------
-const RGB = {
+export const RGB = {
     verde: [35, 62, 58], teal: [6, 97, 91], tealClaro: [216, 232, 228], ambar: [242, 182, 95], crema: [249, 244, 233],
     cebra: [244, 247, 243], gris: [91, 107, 100], borde: [201, 211, 201], rojo: [180, 35, 24], rojoClaro: [253, 236, 236],
     verdeOk: [8, 127, 102], verdeOkClaro: [230, 244, 239], texto: [24, 44, 41], blanco: [255, 255, 255]
 };
 // Las fuentes del PDF no traen los espacios especiales que usa la hora ("p. m.").
-const pdfTexto = valor => String(valor ?? '').replace(/[\u00a0\u202f\u2007]/g, ' ');
+export const pdfTexto = valor => String(valor ?? '').replace(/[\u00a0\u202f\u2007]/g, ' ');
 const montoORaya = valor => (valor > 0 ? formatMoney(valor) : '—');
 
 export function nombrePdfDia(m) {

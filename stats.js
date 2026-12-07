@@ -3,7 +3,8 @@ import { state } from "./state.js";
 import { customAlert } from "./ui.js";
 import { localPorId } from "./constants.js";
 import { NOMBRES_MESES, rangoPeriodo, calcularReporte, construirExcel, graficosReporte, nombreArchivoReporte } from "./reporte.js";
-import { escapeHtml, formatMoney, describeError, fetchAll, resumirVentas, ventasPorDia, monthRange, toMonthInputValue, toDateInputValue, roundMoney, descargarArchivo, COLUMNAS_MOVIMIENTOS } from "./utils.js";
+import { calcularReportePnp, construirExcelPnp, construirPdfPnp, nombreArchivoPnp } from "./reporte-pnp.js";
+import { escapeHtml, formatMoney, describeError, fetchAll, resumirVentas, resumirPnp, ventasPorDia, monthRange, toMonthInputValue, toDateInputValue, parseLocalDate, roundMoney, descargarArchivo, COLUMNAS_MOVIMIENTOS } from "./utils.js";
 
 const TOP_PRODUCTOS = 10;
 const MES_VALIDO = /^\d{4}-(0[1-9]|1[0-2])$/;
@@ -19,8 +20,10 @@ const COLOR_TEXTO = '#455b52';
 // Las librerías pesadas se cargan solo al abrir Estadísticas o al exportar.
 const cargarChart = () => import('chart.js/auto');
 const cargarExcel = () => import('exceljs');
+const cargarPdf = () => Promise.all([import('jspdf'), import('jspdf-autotable')])
+    .then(([pdf, tabla]) => ({ jsPDF: pdf.jsPDF || pdf.default, autoTable: tabla.autoTable || tabla.default }));
 
-export function setupStats({ loadChart = cargarChart, loadExcel = cargarExcel, descargar = descargarArchivo, ahora = () => new Date() } = {}) {
+export function setupStats({ loadChart = cargarChart, loadExcel = cargarExcel, loadPdf = cargarPdf, descargar = descargarArchivo, ahora = () => new Date() } = {}) {
     const statsView = document.getElementById('statsView');
     const statsMonthInput = document.getElementById('statsMonth');
     const prevMonthBtn = document.getElementById('prevMonthBtn');
@@ -33,9 +36,15 @@ export function setupStats({ loadChart = cargarChart, loadExcel = cargarExcel, d
     const statsDaysList = document.getElementById('statsDaysList');
     const statsDaysTotal = document.getElementById('statsDaysTotal');
     const topProductsList = document.getElementById('topProductsList');
+    const pnpDesde = document.getElementById('pnpDesde');
+    const pnpHasta = document.getElementById('pnpHasta');
+    const pnpPdfBtn = document.getElementById('pnpPdfBtn');
+    const pnpExcelBtn = document.getElementById('pnpExcelBtn');
     let chart = null;
     let requestId = 0;
     let exporting = false;
+    let mesFechasPnp = null; // mes al que corresponden las fechas puestas en "Entregado a la PNP"
+    let preparandoPnp = false;
 
     // --- MES QUE SE ESTÁ VIENDO ---
     const mesActual = () => toMonthInputValue(ahora());
@@ -88,6 +97,7 @@ export function setupStats({ loadChart = cargarChart, loadExcel = cargarExcel, d
         const local = localPorId(state.currentLocal)?.nombre;
         setText('reportBoxTitle', local ? `Descargar reporte en Excel de ${local}` : 'Descargar reporte en Excel');
         etiquetasReporte();
+        fechasPnpDelMes(valor);
     }
 
     // El texto va en el <span> del botón para no borrar el ícono de descarga.
@@ -104,10 +114,14 @@ export function setupStats({ loadChart = cargarChart, loadExcel = cargarExcel, d
         ponerEtiqueta(exportYearBtn, `Todo el año ${partesMes(valor)[0]}`);
     }
 
-    function mostrarResumen(r) {
+    function mostrarResumen(r, pnp) {
         setText('statVentas', formatMoney(r.ventas));
         setText('statMargen', formatMoney(r.margen));
-        setText('statDescuentos', formatMoney(r.descuentos));
+        // Lo entregado a la PNP a precio de venta. Si hubo descuentos de antes del botón PNP, van aparte.
+        const n = pnp.totales.entregas;
+        setText('statPnp', formatMoney(pnp.totales.valor));
+        setText('statPnpDetalle', `${n} ${n === 1 ? 'entrega' : 'entregas'}`
+            + (pnp.otros.length ? ` · otros descuentos: ${formatMoney(pnp.totalOtros.descuento)}` : ''));
         setText('statReembolsos', formatMoney(r.reembolsos));
         setText('statReembolsosDetalle', `${r.cantidadReembolsos} ${r.cantidadReembolsos === 1 ? 'venta' : 'ventas'}`);
         setText('statVentasDetalle', `${r.cantidad} ${r.cantidad === 1 ? 'venta' : 'ventas'}`);
@@ -138,14 +152,14 @@ export function setupStats({ loadChart = cargarChart, loadExcel = cargarExcel, d
         statsView?.classList.remove('is-loading');
         if (fallo) {
             console.error('Error al obtener estadísticas:', fallo);
-            mostrarResumen(resumirVentas([]));
+            mostrarResumen(resumirVentas([]), resumirPnp([]));
             mostrarDias([], null);
             quitarGrafico('No se pudieron cargar las ventas de este mes.');
             await customAlert('No se pudieron cargar las estadísticas: ' + describeError(fallo), 'Error', '⚠️');
         } else {
             const resumen = resumirVentas(ventas);
             const dias = diasDelMes(ventasPorDia(ventas), range);
-            mostrarResumen(resumen);
+            mostrarResumen(resumen, resumirPnp(ventas));
             mostrarDias(dias, resumen);
             await renderChart(dias, mes);
         }
@@ -333,7 +347,8 @@ export function setupStats({ loadChart = cargarChart, loadExcel = cargarExcel, d
         chartEmpty?.classList.add('hidden');
         chartBox?.classList.remove('is-empty');
         statsView?.classList.remove('is-loading');
-        mostrarResumen(resumirVentas([]));
+        mesFechasPnp = null; // la próxima sesión vuelve a poner las fechas del mes
+        mostrarResumen(resumirVentas([]), resumirPnp([]));
         if (topProductsList) topProductsList.innerHTML = '';
         if (statsDaysList) statsDaysList.innerHTML = '';
         if (statsDaysTotal) statsDaysTotal.innerHTML = '';
@@ -447,5 +462,114 @@ export function setupStats({ loadChart = cargarChart, loadExcel = cargarExcel, d
     exportStatsBtn?.addEventListener('click', () => exportarExcel('mes'));
     exportYearBtn?.addEventListener('click', () => exportarExcel('anio'));
 
-    return { calcularEstadisticas, exportarExcel, reset };
+    // --- ENTREGADO A LA PNP (PDF y Excel entre dos fechas) ---
+    // Al cambiar de mes, las fechas pasan a ese mes (del 1 hasta fin de mes, o hasta hoy).
+    // Se pueden cambiar a mano, por ejemplo "del 1 de noviembre hasta hoy".
+    function fechasPnpDelMes(valor) {
+        const hoy = toDateInputValue(ahora());
+        for (const input of [pnpDesde, pnpHasta]) if (input) input.max = hoy;
+        if (valor === mesFechasPnp) return;
+        mesFechasPnp = valor;
+        const [anio, mes] = partesMes(valor);
+        const finDeMes = toDateInputValue(new Date(anio, mes, 0));
+        if (pnpDesde) pnpDesde.value = `${valor}-01`;
+        if (pnpHasta) pnpHasta.value = finDeMes < hoy ? finDeMes : hoy;
+    }
+
+    async function fechasPnp() {
+        const hoy = toDateInputValue(ahora());
+        const desde = pnpDesde?.value || '';
+        let hasta = pnpHasta?.value || '';
+        if (!parseLocalDate(desde) || !parseLocalDate(hasta)) {
+            await customAlert('Elige las dos fechas: desde qué día y hasta qué día.', 'Faltan las fechas', '📅');
+            return null;
+        }
+        if (hasta > hoy) hasta = hoy; // no hay ventas en el futuro
+        if (desde > hasta) {
+            await customAlert('La fecha "Desde" tiene que ser antes que "Hasta" (o el mismo día).', 'Revisa las fechas', '📅');
+            return null;
+        }
+        return { desde, hasta };
+    }
+
+    // Solo las ventas con descuento: la base de datos no manda el resto.
+    const COLUMNAS_PNP = 'id, fecha, local, subtotal, descuento, total, costo_total, estado, detalles, creado_por_email, venta_items(producto_id, nombre, cantidad, precio_unitario, costo_unitario)';
+
+    async function prepararPnp(boton, textoListo) {
+        if (preparandoPnp || !state.currentLocal) return null;
+        const fechas = await fechasPnp();
+        if (!fechas) return null;
+        preparandoPnp = true;
+        for (const b of [pnpPdfBtn, pnpExcelBtn]) if (b) b.disabled = true;
+        ponerEtiqueta(boton, 'Preparando…');
+        try {
+            const local = state.currentLocal;
+            const inicio = parseLocalDate(fechas.desde);
+            const fin = parseLocalDate(fechas.hasta);
+            fin.setDate(fin.getDate() + 1); // "hasta" incluye ese día entero
+            const ventas = await fetchAll(() => supabase.from('ventas').select(COLUMNAS_PNP)
+                .eq('local', local)
+                .gt('descuento', 0)
+                .gte('fecha', inicio.toISOString())
+                .lt('fecha', fin.toISOString())
+                .order('fecha').order('id'));
+            const modelo = calcularReportePnp({ ventas, local, ...fechas, ahora: ahora() });
+            if (!modelo.entregas.length && !modelo.otros.length) {
+                await customAlert(`No hubo entregas a la PNP ${modelo.periodoTexto.charAt(0).toLowerCase()}${modelo.periodoTexto.slice(1)} en ${modelo.tienda}.`, 'Sin entregas', 'ℹ️');
+                return null;
+            }
+            return modelo;
+        } finally {
+            preparandoPnp = false;
+            for (const b of [pnpPdfBtn, pnpExcelBtn]) if (b) b.disabled = false;
+            ponerEtiqueta(boton, textoListo);
+        }
+    }
+
+    async function pdfPnp() {
+        try {
+            const modelo = await prepararPnp(pnpPdfBtn, 'PDF');
+            if (!modelo) return;
+            let libreria;
+            try {
+                libreria = await loadPdf();
+            } catch (error) {
+                console.error('Error al cargar jsPDF:', error);
+                await customAlert('No se pudo preparar el PDF. Revisa el internet e inténtalo otra vez.', 'Error', '⚠️');
+                return;
+            }
+            const doc = construirPdfPnp(libreria.jsPDF, libreria.autoTable, modelo);
+            await descargar(doc.output('arraybuffer'), nombreArchivoPnp(modelo, 'pdf'), 'application/pdf');
+        } catch (error) {
+            console.error('Error al generar el PDF de la PNP:', error);
+            await customAlert('No se pudo generar el PDF: ' + describeError(error), 'Error', '⚠️');
+        }
+    }
+
+    async function excelPnp() {
+        try {
+            const modelo = await prepararPnp(pnpExcelBtn, 'Excel');
+            if (!modelo) return;
+            let ExcelJS;
+            try {
+                const modulo = await loadExcel();
+                ExcelJS = modulo.default || modulo;
+            } catch (error) {
+                console.error('Error al cargar ExcelJS:', error);
+                await customAlert('No se pudo preparar el Excel. Revisa el internet e inténtalo otra vez.', 'Error', '⚠️');
+                return;
+            }
+            const libro = construirExcelPnp(ExcelJS, modelo);
+            await descargar(await libro.xlsx.writeBuffer(), nombreArchivoPnp(modelo, 'xlsx'));
+        } catch (error) {
+            console.error('Error al generar el Excel de la PNP:', error);
+            await customAlert('No se pudo generar el Excel: ' + describeError(error), 'Error', '⚠️');
+        }
+    }
+
+    pnpPdfBtn?.addEventListener('click', pdfPnp);
+    pnpExcelBtn?.addEventListener('click', excelPnp);
+    fechasPnpDelMes(mesActual());
+
+    return { calcularEstadisticas, exportarExcel, reset, pdfPnp, excelPnp };
 }

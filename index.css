@@ -380,6 +380,14 @@ body:has(.modal-overlay:not(.hidden)) { overflow: hidden; }
 .export-btn { display: inline-flex; flex: 1 1 auto; align-items: center; justify-content: center; gap: 7px; width: auto; min-height: 40px; padding: 7px 14px; background: #f9f4e9; font-size: 15px; font-weight: 700; white-space: nowrap; }
 .export-btn .icon { width: 17px; height: 17px; color: var(--primary); }
 .export-btn:disabled { opacity: .7; cursor: progress; }
+/* Estadísticas: el reporte del mes y, al lado, lo entregado a la PNP entre dos fechas (amarillo, como el botón PNP). */
+.report-boxes { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 10px; }
+.pnp-box { border-top: 3px solid #e0b000; }
+.pnp-fechas { display: flex; flex-wrap: wrap; gap: 8px; }
+.pnp-fecha { display: flex; align-items: center; gap: 6px; color: var(--text-secondary); font-size: 14px; font-weight: 600; }
+.pnp-fecha .styled-input { width: auto; min-height: 38px; padding: 5px 8px; font-size: 15px; color-scheme: light; cursor: pointer; }
+.stat-card-pnp { border-top-color: #e0b000; }
+.stat-card-pnp .stat-value { color: #6b5200; }
 #statsMonth { color-scheme: light; cursor: pointer; }
 .period-help { margin-top: 3px; font-size: 14px; }
 .kpi-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 12px; margin-bottom: 18px; }

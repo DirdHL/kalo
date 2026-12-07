@@ -175,6 +175,94 @@ export function resumirVentas(ventas) {
     return resumen;
 }
 
+// Productos de una venta: de venta_items (con el costo de ese momento) o, en ventas
+// antiguas, de detalles.
+function lineasDeVenta(venta) {
+    const limpio = nombre => String(nombre ?? '').replace(/_/g, ' ').trim() || 'Producto';
+    if (Array.isArray(venta?.venta_items) && venta.venta_items.length) {
+        return venta.venta_items.map(item => ({
+            id: item.producto_id ?? null, nombre: limpio(item.nombre), cantidad: Number(item.cantidad) || 0,
+            precio: Number(item.precio_unitario) || 0, costo: Number(item.costo_unitario) || 0
+        }));
+    }
+    return (Array.isArray(venta?.detalles) ? venta.detalles : []).map(item => ({
+        id: item?.id ?? null, nombre: limpio(item?.nombre), cantidad: Number(item?.qty) || 0,
+        precio: Number(item?.precio_venta) || 0, costo: Number(item?.precio_compra) || 0
+    }));
+}
+
+// Lo que se entregó a la PNP (ventas con el botón PNP: 100% de descuento) y los demás
+// descuentos (ventas cobradas en parte, de antes del botón PNP). Las reembolsadas no
+// cuentan: los productos volvieron al stock.
+// valor = lo que no se cobró (precio de venta); costo = lo que pagó la tienda (precio de compra).
+export function resumirPnp(ventas) {
+    const entregas = [];
+    const otros = [];
+    const productos = new Map();
+    const meses = new Map();
+    const totales = { entregas: 0, unidades: 0, valor: 0, costo: 0 };
+    const totalOtros = { ventas: 0, unidades: 0, subtotal: 0, descuento: 0, cobrado: 0 };
+    const ordenadas = [...(ventas || [])].sort((a, b) => new Date(a.fecha) - new Date(b.fecha) || (Number(a.id) || 0) - (Number(b.id) || 0));
+    for (const venta of ordenadas) {
+        const descuento = roundMoney(Number(venta?.descuento) || 0);
+        if (venta?.estado === 'reembolsada' || !(descuento > 0)) continue;
+        const lineas = lineasDeVenta(venta);
+        const unidades = lineas.reduce((suma, linea) => suma + linea.cantidad, 0);
+        const fecha = new Date(venta.fecha);
+        const comun = {
+            id: venta.id, fecha, local: venta.local, unidades,
+            vendedora: nombreCorto(venta.creado_por_email) || '—',
+            productos: lineas.length ? lineas.map(l => `${l.cantidad}x ${l.nombre}`).join(', ') : 'Sin detalle'
+        };
+        if (!esVentaPNP(venta)) {
+            const cobrado = roundMoney(Number(venta.total) || 0);
+            const subtotal = roundMoney(venta.subtotal == null ? cobrado + descuento : Number(venta.subtotal) || 0);
+            otros.push({ ...comun, subtotal, descuento, cobrado });
+            totalOtros.ventas++;
+            totalOtros.unidades += unidades;
+            totalOtros.subtotal += subtotal;
+            totalOtros.descuento += descuento;
+            totalOtros.cobrado += cobrado;
+            continue;
+        }
+        const costo = roundMoney(Number(venta.costo_total) || 0);
+        entregas.push({ ...comun, valor: descuento, costo });
+        totales.entregas++;
+        totales.unidades += unidades;
+        totales.valor += descuento;
+        totales.costo += costo;
+        for (const linea of lineas) {
+            const clave = linea.id != null ? `id:${linea.id}` : `nombre:${linea.nombre.toLowerCase()}`;
+            const fila = productos.get(clave) || { producto: linea.nombre, unidades: 0, valor: 0, costo: 0 };
+            fila.producto = linea.nombre; // el nombre de la entrega más reciente
+            fila.unidades += linea.cantidad;
+            fila.valor += linea.cantidad * linea.precio;
+            fila.costo += linea.cantidad * linea.costo;
+            productos.set(clave, fila);
+        }
+        if (Number.isNaN(fecha.getTime())) continue;
+        const clave = toMonthInputValue(fecha); // "AAAA-MM"
+        const mes = meses.get(clave) || { clave, entregas: 0, unidades: 0, valor: 0, costo: 0 };
+        mes.entregas++;
+        mes.unidades += unidades;
+        mes.valor += descuento;
+        mes.costo += costo;
+        meses.set(clave, mes);
+    }
+    const redondear = (obj, claves) => {
+        for (const k of claves) obj[k] = roundMoney(obj[k]);
+        return obj;
+    };
+    redondear(totales, ['valor', 'costo']);
+    redondear(totalOtros, ['subtotal', 'descuento', 'cobrado']);
+    return {
+        entregas, totales, otros, totalOtros,
+        productos: [...productos.values()].map(p => redondear(p, ['valor', 'costo']))
+            .sort((a, b) => b.valor - a.valor || b.unidades - a.unidades || a.producto.localeCompare(b.producto)),
+        porMes: [...meses.values()].map(mes => redondear(mes, ['valor', 'costo'])).sort((a, b) => a.clave.localeCompare(b.clave))
+    };
+}
+
 // Ventas, margen y descuentos por día ("AAAA-MM-DD" en hora local), sin reembolsadas.
 export function ventasPorDia(ventas) {
     const dias = new Map();
