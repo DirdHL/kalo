@@ -1,9 +1,14 @@
 import { supabase } from "./supabase.js";
 import { state } from "./state.js";
-import { customAlert, showToast } from "./ui.js";
+import { customAlert, customConfirm, showToast } from "./ui.js";
 import { resolveImage, localPorId } from "./constants.js";
-import { escapeHtml, roundMoney, formatMoney, describeError, faltanteDeStock, esVentaPNP } from "./utils.js";
+import { escapeHtml, roundMoney, formatMoney, describeError, faltanteDeStock, esVentaPNP, normalizarCodigoYape, funcionFaltante, MOTIVOS_MERMA } from "./utils.js";
 import { listaCategorias, mismaCategoria, categoriaVigente, htmlFiltrosCategoria } from "./categorias.js";
+
+// Si entra dinero por Yape / Plin, la vendedora escribe el código de la operación
+// (pedido de la jefa, 2026-12-07). Con false se vuelve opcional.
+const CODIGO_YAPE_OBLIGATORIO = true;
+const TEXTO_MERMA = 'Registrar merma';
 
 export function setupPOS({ onSaleCompleted, onPricesChanged } = {}) {
     const posGrid = document.getElementById('posGrid');
@@ -22,6 +27,14 @@ export function setupPOS({ onSaleCompleted, onPricesChanged } = {}) {
     const pnpBtn = document.getElementById('pnpBtn');
     const pnpDetail = document.getElementById('pnpDetail');
     const paymentField = document.getElementById('paymentField');
+    const yapeCodeField = document.getElementById('yapeCodeField');
+    const yapeCodeInput = document.getElementById('yapeCode');
+    const mermaBtn = document.getElementById('mermaBtn');
+    const mermaDetail = document.getElementById('mermaDetail');
+    const mermaField = document.getElementById('mermaField');
+    const mermaMotivo = document.getElementById('mermaMotivo');
+    const mermaNota = document.getElementById('mermaNota');
+    const cartTotalLabel = document.getElementById('cartTotalLabel');
     const posCategoryFilters = document.getElementById('posCategoryFilters');
 
     const posPrevPageBtn = document.getElementById('posPrevPageBtn');
@@ -33,6 +46,7 @@ export function setupPOS({ onSaleCompleted, onPricesChanged } = {}) {
     let posFilteredProducts = [];
     let posCurrentCategory = 'Todos';
     let pnpActivo = false; // PNP (policía): el único descuento, 100% del ticket
+    let mermaActivo = false; // Merma (solo admin): el ticket solo baja el stock, no se cobra
     let isProcessingSale = false;
     let totalTicket = 0;
     let splitAncla = null; // 'efectivo' | 'yape': el cuadro que escribió la vendedora (se respeta si cambia el total)
@@ -41,6 +55,14 @@ export function setupPOS({ onSaleCompleted, onPricesChanged } = {}) {
     // Igual que la base de datos: cada precio se redondea a céntimos antes de multiplicar.
     const lineTotal = item => roundMoney(Number(item.precio_venta) || 0) * item.qty;
     const cartSubtotal = items => roundMoney(items.reduce((sum, item) => sum + lineTotal(item), 0));
+    // Lo que vale el ticket a precio de compra (lo que se pierde en una merma).
+    const cartCosto = items => roundMoney(items.reduce((sum, item) => sum + (Number(item.precio_compra) || 0) * item.qty, 0));
+    const esAdmin = () => Boolean(state.perfil?.esAdmin);
+
+    if (mermaMotivo) {
+        mermaMotivo.innerHTML = ['<option value="">Elige el motivo…</option>',
+            ...MOTIVOS_MERMA.map(m => `<option value="${escapeHtml(m)}">${escapeHtml(m === 'Otro' ? 'Otro (escribe qué pasó)' : m)}</option>`)].join('');
+    }
 
     // --- CATÁLOGO ---
     function renderPosGrid(productsToRender, resetPage = false) {
@@ -226,11 +248,16 @@ export function setupPOS({ onSaleCompleted, onPricesChanged } = {}) {
             cartItemsContainer.appendChild(row);
         });
 
-        if (state.cart.length === 0) pnpActivo = false;
+        if (state.cart.length === 0) {
+            pnpActivo = false;
+            mermaActivo = false;
+        }
+        if (!esAdmin()) mermaActivo = false;
         const subtotal = cartSubtotal(state.cart);
         const total = roundMoney(subtotal - descuentoDe(subtotal));
-        mostrarPNP(subtotal);
-        cartTotalValue.textContent = formatMoney(total);
+        mostrarModos(subtotal);
+        // En una merma no se cobra: se muestra lo que vale a precio de compra.
+        cartTotalValue.textContent = formatMoney(mermaActivo ? cartCosto(state.cart) : total);
         ajustarPagoDividido(total);
         if (mobileCartTotal) mobileCartTotal.textContent = cartTotalValue.textContent;
         if (cartItemCount) {
@@ -241,12 +268,15 @@ export function setupPOS({ onSaleCompleted, onPricesChanged } = {}) {
 
     function resetPaymentControls() {
         pnpActivo = false;
-        mostrarPNP(0);
+        mermaActivo = false;
         if (paymentMethod) paymentMethod.value = 'Efectivo';
         if (splitEfectivo) splitEfectivo.value = '';
         if (splitYape) splitYape.value = '';
+        if (yapeCodeInput) yapeCodeInput.value = '';
+        if (mermaMotivo) mermaMotivo.value = '';
+        if (mermaNota) mermaNota.value = '';
         splitAncla = null;
-        if (splitPaymentSection) splitPaymentSection.classList.add('hidden');
+        mostrarModos(0);
     }
 
     // --- PAGO DIVIDIDO (Efectivo + Yape/Plin) ---
@@ -325,19 +355,39 @@ export function setupPOS({ onSaleCompleted, onPricesChanged } = {}) {
         renderCart();
     }
 
-    // --- DESCUENTO PNP ---
+    // --- DESCUENTO PNP Y MERMA ---
     // Con PNP activo el ticket queda en S/ 0.00 y no se pide método de pago.
+    // Con Merma (solo admin) tampoco se cobra: los productos solo se descuentan del stock.
     const descuentoDe = subtotal => (pnpActivo ? subtotal : 0);
 
-    function mostrarPNP(subtotal) {
+    function mostrarModos(subtotal) {
         if (pnpBtn) {
             pnpBtn.classList.toggle('is-active', pnpActivo);
             pnpBtn.setAttribute('aria-pressed', String(pnpActivo));
         }
         if (pnpDetail) pnpDetail.textContent = pnpActivo ? `- ${formatMoney(subtotal)} · toca para quitar` : '100% de descuento';
-        paymentField?.classList.toggle('hidden', pnpActivo);
-        if (pnpActivo) splitPaymentSection?.classList.add('hidden');
-        else splitPaymentSection?.classList.toggle('hidden', paymentMethod?.value !== 'Ambos');
+        if (mermaBtn) {
+            mermaBtn.classList.toggle('hidden', !esAdmin());
+            mermaBtn.classList.toggle('is-active', mermaActivo);
+            mermaBtn.setAttribute('aria-pressed', String(mermaActivo));
+        }
+        if (mermaDetail) mermaDetail.textContent = mermaActivo ? 'No se cobra · toca para quitar' : 'Vencidos, cafetera: solo stock';
+        mermaField?.classList.toggle('hidden', !mermaActivo);
+        const sinPago = pnpActivo || mermaActivo;
+        paymentField?.classList.toggle('hidden', sinPago);
+        splitPaymentSection?.classList.toggle('hidden', sinPago || paymentMethod?.value !== 'Ambos');
+        // El código de Yape / Plin se pide solo si se cobra por Yape (o mitad y mitad).
+        yapeCodeField?.classList.toggle('hidden', sinPago || !['Yape', 'Ambos'].includes(paymentMethod?.value));
+        if (cartTotalLabel) cartTotalLabel.textContent = mermaActivo ? 'Merma · precio de compra' : 'Total a pagar';
+        ponerTextoCobrar();
+    }
+
+    // El botón grande dice "Cobrar" o, en una merma, "Registrar merma".
+    function ponerTextoCobrar() {
+        if (!cobrarBtn || isProcessingSale) return;
+        cobrarBtn.classList.toggle('is-merma', mermaActivo);
+        const texto = mermaActivo ? TEXTO_MERMA : cobrarHtml;
+        if (cobrarBtn.innerHTML !== texto) cobrarBtn.innerHTML = texto;
     }
 
     pnpBtn?.addEventListener('click', () => {
@@ -347,14 +397,31 @@ export function setupPOS({ onSaleCompleted, onPricesChanged } = {}) {
             return;
         }
         pnpActivo = !pnpActivo;
+        if (pnpActivo) mermaActivo = false;
         renderCart();
+    });
+
+    mermaBtn?.addEventListener('click', () => {
+        if (isProcessingSale || !esAdmin()) return;
+        if (!mermaActivo && state.cart.length === 0) {
+            showToast('Primero agrega al ticket los productos que se van a descontar.', 'warning');
+            return;
+        }
+        mermaActivo = !mermaActivo;
+        if (mermaActivo) pnpActivo = false;
+        renderCart();
+        if (mermaActivo) mermaMotivo?.focus?.();
+    });
+
+    mermaMotivo?.addEventListener('change', () => {
+        if (mermaNota) mermaNota.placeholder = mermaMotivo.value === 'Otro' ? '¿Qué pasó? (obligatorio)' : 'Detalle (opcional)';
     });
 
     paymentMethod?.addEventListener('change', event => {
         const split = event.target.value === 'Ambos';
-        splitPaymentSection?.classList.toggle('hidden', !split);
         splitAncla = null;
         if (split) repartirMitad();
+        mostrarModos(cartSubtotal(state.cart));
     });
 
     // --- BOLETA ---
@@ -396,17 +463,19 @@ export function setupPOS({ onSaleCompleted, onPricesChanged } = {}) {
         setText('receiptDiscount', `- ${formatMoney(descuento)}`);
         setText('receiptTotal', formatMoney(venta.total));
         const pnp = esVentaPNP(venta);
+        // El código de Yape / Plin que guardó la base (para comparar con el celular).
+        const codigo = venta.codigo_yape ? ` · Cód. ${venta.codigo_yape}` : '';
         setText('receiptPaymentMethod', pnp ? 'PNP: 100% de descuento'
-            : venta.metodo_pago === 'Ambos'
+            : (venta.metodo_pago === 'Ambos'
                 ? `${formatMoney(venta.efectivo)} Efvo | ${formatMoney(venta.yape)} Yape`
-                : `Pago: ${venta.metodo_pago === 'Yape' ? 'Yape / Plin' : venta.metodo_pago}`);
+                : `Pago: ${venta.metodo_pago === 'Yape' ? 'Yape / Plin' : venta.metodo_pago}`) + codigo);
 
         // Aviso de venta exitosa. La boleta ya no se imprime sola (no todos los locales tienen
         // impresora): solo si la vendedora toca "Imprimir boleta".
         const pago = venta.metodo_pago === 'Ambos' ? 'Efectivo + Yape'
             : venta.metodo_pago === 'Yape' ? 'Yape / Plin' : (venta.metodo_pago || 'Efectivo');
         setText('saleSuccessTotal', formatMoney(venta.total));
-        const textoPago = pnp ? 'Venta PNP (100% de descuento)' : `Cobrado con ${pago}`;
+        const textoPago = pnp ? 'Venta PNP (100% de descuento)' : `Cobrado con ${pago}${codigo}`;
         setText('saleSuccessDetail', `${textoPago}${numero ? ` · Venta N° ${numero.length > 12 ? numero.slice(0, 8).toUpperCase() : numero}` : ''}`);
 
         receiptModal.classList.remove('hidden');
@@ -430,6 +499,7 @@ export function setupPOS({ onSaleCompleted, onPricesChanged } = {}) {
     // --- COBRAR ---
     async function checkout() {
         if (isProcessingSale) return;
+        if (mermaActivo) return registrarMerma();
         if (state.cart.length === 0) {
             await customAlert('El ticket está vacío.', 'Aviso', '⚠️');
             return;
@@ -467,13 +537,31 @@ export function setupPOS({ onSaleCompleted, onPricesChanged } = {}) {
             }
         }
 
+        // Código de la operación de Yape / Plin: solo si entró algo por Yape.
+        const montoYape = metodo === 'Yape' ? total : metodo === 'Ambos' ? yape : 0;
+        let codigoYape = null;
+        if (montoYape > 0) {
+            const escrito = yapeCodeInput ? String(yapeCodeInput.value).trim() : '';
+            codigoYape = normalizarCodigoYape(escrito);
+            if (escrito && !codigoYape) {
+                await customAlert('El código de Yape / Plin no es válido. Escribe solo los números de la operación (de 3 a 30).', 'Código de Yape', '⚠️');
+                yapeCodeInput?.focus?.();
+                return;
+            }
+            if (!codigoYape && CODIGO_YAPE_OBLIGATORIO) {
+                await customAlert('Escribe el código de la operación de Yape / Plin antes de cobrar. Sale en el Yape del cliente y en el del local.', 'Falta el código de Yape', '📱');
+                yapeCodeInput?.focus?.();
+                return;
+            }
+        }
+
         try {
             isProcessingSale = true;
             if (cobrarBtn) {
                 cobrarBtn.disabled = true;
                 cobrarBtn.textContent = 'Procesando...';
             }
-            const { data, error } = await supabase.rpc('registrar_venta', {
+            const params = {
                 p_local: state.currentLocal,
                 p_items: saleItems.map(item => ({ id: item.id, cantidad: item.qty })),
                 p_descuento: roundMoney(discount),
@@ -481,11 +569,22 @@ export function setupPOS({ onSaleCompleted, onPricesChanged } = {}) {
                 p_efectivo: efectivo,
                 p_yape: yape,
                 p_total_esperado: total
-            });
+            };
+            if (codigoYape) params.p_codigo_yape = codigoYape;
+            let { data, error } = await supabase.rpc('registrar_venta', params);
+            let codigoPerdido = false;
+            // Si la base todavía no acepta el código (falta 09 en Supabase), no se pierde la venta:
+            // no se registró nada, así que se vuelve a intentar sin el código y se avisa.
+            if (error && codigoYape && funcionFaltante(error)) {
+                delete params.p_codigo_yape;
+                ({ data, error } = await supabase.rpc('registrar_venta', params));
+                codigoPerdido = !error;
+            }
             if (error) throw error;
 
             clearCart();
             showReceipt(data || {});
+            if (codigoPerdido) showToast('La venta se registró, pero sin el código de Yape: falta una actualización de la base de datos (avísale al administrador).', 'warning', 8000);
             try {
                 if (typeof onSaleCompleted === 'function') await onSaleCompleted();
             } catch {
@@ -503,6 +602,79 @@ export function setupPOS({ onSaleCompleted, onPricesChanged } = {}) {
         }
     }
 
+    // --- MERMA (solo admin) ---
+    // Como la PNP, pero no es una venta: los productos del ticket solo se descuentan
+    // del stock y quedan en "Compras y mermas" con el motivo.
+    async function registrarMerma() {
+        if (isProcessingSale) return;
+        if (!esAdmin()) {
+            mermaActivo = false;
+            renderCart();
+            return;
+        }
+        if (state.cart.length === 0) {
+            await customAlert('El ticket está vacío.', 'Aviso', '⚠️');
+            return;
+        }
+        const items = state.cart.map(item => ({ ...item }));
+        const combo = items.find(item => state.combos?.has?.(String(item.id)));
+        if (combo) {
+            await customAlert(`Los combos no se registran como merma. Quita "${combo.nombre}" y agrega sus productos sueltos.`, 'Merma', '🍔');
+            return;
+        }
+        if (items.some(item => !Number.isSafeInteger(item.qty) || item.qty <= 0)) {
+            await customAlert('Revisa las cantidades del ticket.', 'Datos inválidos', '⚠️');
+            return;
+        }
+        const motivo = mermaMotivo ? mermaMotivo.value : '';
+        if (!MOTIVOS_MERMA.includes(motivo)) {
+            await customAlert('Elige el motivo de la merma (por ejemplo, Vencido o Agua para la cafetera).', 'Falta el motivo', '⚠️');
+            mermaMotivo?.focus?.();
+            return;
+        }
+        const nota = mermaNota ? String(mermaNota.value).trim() : '';
+        if (motivo === 'Otro' && nota.length < 3) {
+            await customAlert('Con el motivo "Otro", escribe en el detalle qué pasó.', 'Falta el detalle', '⚠️');
+            mermaNota?.focus?.();
+            return;
+        }
+        const lista = items.map(item => `${item.qty}x ${item.nombre}`).join(', ');
+        const ok = await customConfirm(
+            `Se descontará del stock: ${lista}.\nMotivo: ${motivo}${nota ? ` (${nota})` : ''}.\n\nNo es una venta: no entra a la caja.`,
+            '¿Registrar la merma?', '📦');
+        if (!ok) return;
+
+        try {
+            isProcessingSale = true;
+            if (cobrarBtn) {
+                cobrarBtn.disabled = true;
+                cobrarBtn.textContent = 'Registrando...';
+            }
+            const { data, error } = await supabase.rpc('registrar_merma', {
+                p_local: state.currentLocal,
+                p_items: items.map(item => ({ id: item.id, cantidad: item.qty })),
+                p_motivo: motivo,
+                p_nota: nota || null
+            });
+            if (error) throw error;
+            clearCart();
+            const unidades = Number(data?.unidades) || items.reduce((suma, item) => suma + item.qty, 0);
+            showToast(`Merma registrada: ${unidades} ${unidades === 1 ? 'unidad' : 'unidades'} (${formatMoney(data?.valor)} a precio de compra). Ya se descontó del stock.`, 'success', 6000);
+            try {
+                if (typeof onSaleCompleted === 'function') await onSaleCompleted();
+            } catch {
+                showToast('La merma se registró, pero no se pudo actualizar el inventario en pantalla.', 'warning', 6000);
+            }
+        } catch (err) {
+            const mensaje = funcionFaltante(err) ? 'Falta una actualización de la base de datos (09). Avísale al administrador.' : describeError(err);
+            await customAlert(`No se pudo registrar la merma: ${mensaje}`, 'Error', '⚠️');
+        } finally {
+            isProcessingSale = false;
+            if (cobrarBtn) cobrarBtn.disabled = false;
+            ponerTextoCobrar();
+        }
+    }
+
     cobrarBtn?.addEventListener('click', checkout);
 
     renderCart();
@@ -513,6 +685,7 @@ export function setupPOS({ onSaleCompleted, onPricesChanged } = {}) {
         renderCart,
         clearCart,
         onProductsLoaded,
-        checkout
+        checkout,
+        registrarMerma
     };
 }

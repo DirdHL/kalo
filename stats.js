@@ -3,7 +3,7 @@ import { state } from "./state.js";
 import { customAlert } from "./ui.js";
 import { localPorId } from "./constants.js";
 import { NOMBRES_MESES, rangoPeriodo, calcularReporte, construirExcel, graficosReporte, nombreArchivoReporte } from "./reporte.js";
-import { escapeHtml, formatMoney, describeError, fetchAll, resumirVentas, ventasPorDia, monthRange, toMonthInputValue, toDateInputValue, roundMoney, descargarArchivo } from "./utils.js";
+import { escapeHtml, formatMoney, describeError, fetchAll, resumirVentas, ventasPorDia, monthRange, toMonthInputValue, toDateInputValue, roundMoney, descargarArchivo, COLUMNAS_MOVIMIENTOS } from "./utils.js";
 
 const TOP_PRODUCTOS = 10;
 const MES_VALIDO = /^\d{4}-(0[1-9]|1[0-2])$/;
@@ -340,7 +340,7 @@ export function setupStats({ loadChart = cargarChart, loadExcel = cargarExcel, d
     }
 
     // --- REPORTE EXCEL ---
-    const COLUMNAS_REPORTE = 'id, fecha, local, subtotal, descuento, total, costo_total, metodo_pago, efectivo, yape, estado, detalles, creado_por_email, reembolsado_por_email, reembolsado_en, motivo_reembolso, venta_items(producto_id, nombre, cantidad, precio_unitario, costo_unitario, componentes)';
+    const COLUMNAS_REPORTE = 'id, fecha, local, subtotal, descuento, total, costo_total, metodo_pago, efectivo, yape, codigo_yape, estado, detalles, creado_por_email, reembolsado_por_email, reembolsado_en, motivo_reembolso, venta_items(producto_id, nombre, cantidad, precio_unitario, costo_unitario, componentes)';
 
     const filtrarLocales = (consulta, locales) => consulta.eq('local', locales[0]);
 
@@ -399,8 +399,17 @@ export function setupStats({ loadChart = cargarChart, loadExcel = cargarExcel, d
             const productos = await fetchAll(() => filtrarLocales(supabase.from('productos')
                 .select('id, nombre, categoria, local, stock, alerta_stock, precio_compra, precio_venta, lotes')
                 .eq('activo', true), locales).order('id'));
+            // Compras y mermas del periodo. Si no se pueden leer (falta 09 en la base),
+            // el reporte sale igual y la hoja lo dice.
+            let movimientos = null;
+            try {
+                movimientos = await fetchAll(() => ordenar(filtrarLocales(supabase.from('movimientos_stock').select(COLUMNAS_MOVIMIENTOS), locales)
+                    .gte('fecha', rango.desde.toISOString()).lt('fecha', rango.hasta.toISOString())));
+            } catch (error) {
+                console.warn('El reporte sale sin compras ni mermas:', error);
+            }
 
-            const modelo = calcularReporte({ ventas, ventasPrevias, productos, rango, locales, generadoPor: state.perfil?.email, ahora: ahora() });
+            const modelo = calcularReporte({ ventas, ventasPrevias, productos, movimientos, rango, locales, generadoPor: state.perfil?.email, ahora: ahora() });
 
             avance('Dibujando gráficos…');
             let graficos = {};

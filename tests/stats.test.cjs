@@ -141,8 +141,13 @@ test('el reporte del mes pide ventas con su detalle, compara con el mes anterior
     assert.ok(consultas.some(c => c.filters.some(f => f[0] === 'gte' && f[2] === '2026-09-01T05:00:00.000Z')), 'pide el mes anterior para comparar');
     assert.deepEqual(plain(t.supabase.calls.find(c => c.table === 'productos').filters), [['eq', 'activo', true], ['eq', 'local', LOCAL]]);
 
+    const movQuery = t.supabase.calls.find(c => c.table === 'movimientos_stock');
+    assert.ok(movQuery, 'pide las compras y mermas del periodo');
+    assert.deepEqual(plain(movQuery.filters), [['eq', 'local', LOCAL], ['gte', 'fecha', '2026-10-01T05:00:00.000Z'], ['lt', 'fecha', '2026-11-01T05:00:00.000Z']]);
+    assert.match(consultas[0].columns, /codigo_yape/, 'y el código de Yape de cada venta');
+
     const wb = await abrir(t.files[0]);
-    assert.deepEqual(wb.worksheets.map(ws => ws.name), ['Resumen', 'Por día', 'Productos', 'Categorías', 'Vendedoras', 'Pérdidas y alertas', 'Ventas', 'Reembolsos', 'Inventario']);
+    assert.deepEqual(wb.worksheets.map(ws => ws.name), ['Resumen', 'Por día', 'Productos', 'Categorías', 'Vendedoras', 'Pérdidas y alertas', 'Ventas', 'Reembolsos', 'Compras y mermas', 'Inventario']);
     const resumen = wb.getWorksheet('Resumen');
     assert.equal(resumen.getCell('A6').value, 12000, 'todas las ventas del mes, aunque pasen de 1000');
     assert.equal(resumen.getCell('A1').fill.fgColor.argb, 'FF233E3A', 'encabezado con el color de Kalo');
@@ -156,7 +161,7 @@ test('cada local es aparte: desde El Polideportivo el reporte trae solo sus vent
         ventas: [ventaConItems(1, '2026-10-05T15:00:00Z', { local: 'EL POLIDEPORTIVO' }), ventaConItems(2, '2026-10-06T15:00:00Z'), ventaConItems(3, '2026-10-07T15:00:00Z', { local: 'LOS PINOS' })]
     });
     await t.stats.exportarExcel();
-    for (const consulta of t.supabase.calls.filter(c => c.table === 'ventas' || c.table === 'productos')) {
+    for (const consulta of t.supabase.calls.filter(c => ['ventas', 'productos', 'movimientos_stock'].includes(c.table))) {
         assert.ok(consulta.filters.some(f => f[0] === 'eq' && f[1] === 'local' && f[2] === 'EL POLIDEPORTIVO'), consulta.table);
         assert.equal(consulta.filters.some(f => f[0] === 'in'), false);
     }
@@ -310,4 +315,18 @@ test('Estadísticas dice "Ganancia" (no "Margen"), sin recuadros de explicación
     assert.match(vista, /<h3 class="stat-title">Ganancia<\/h3>/);
     assert.doesNotMatch(vista, /¿Qué es la ganancia|gaseosa/i, 'el dueño pidió quitar el recuadro con el ejemplo');
     assert.equal((vista.match(/<th>Ganancia<\/th>/g) || []).length, 2, 'tabla de días y top 10');
+});
+
+test('si la base todavía no tiene compras y mermas (falta 09), el reporte del mes se descarga igual', async () => {
+    const t = setupStats({
+        ventas: [ventaConItems(1, '2026-10-05T15:00:00Z')],
+        fail: { movimientos_stock: () => ({ data: null, error: { code: 'PGRST205', message: "Could not find the table 'public.movimientos_stock' in the schema cache" } }) }
+    });
+    await t.stats.exportarExcel();
+    assert.deepEqual(t.alerts, []);
+    assert.equal(t.files.length, 1);
+    const wb = await abrir(t.files[0]);
+    let aviso = false;
+    wb.getWorksheet('Compras y mermas').eachRow(row => { if (/falta la actualización 09/.test(String(row.getCell(1).value))) aviso = true; });
+    assert.ok(aviso);
 });

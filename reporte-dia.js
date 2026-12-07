@@ -87,6 +87,8 @@ export function calcularReporteDia({ ventas = [], productos = [], combos = new M
                 productos: (Array.isArray(venta.detalles) ? venta.detalles : [])
                     .map(item => `${Number(item.qty) || 0}x ${limpiarNombre(item.nombre)}`).join(', ') || 'Sin detalles',
                 yape, efectivo,
+                // Código de la operación de Yape / Plin (texto: conserva los ceros de adelante).
+                codigoYape: yape > 0 && venta.codigo_yape ? String(venta.codigo_yape) : '',
                 total: roundMoney(Number(venta.total) || 0),
                 descuento: roundMoney(Number(venta.descuento) || 0),
                 // Lo cobrado menos lo que costó la mercadería; una reembolsada no deja ganancia.
@@ -266,12 +268,13 @@ export function construirPdfDia(jsPDF, autoTable, m) {
         head: [['Hora', 'Método', 'Productos', { content: 'Yape / Plin', styles: derecha }, { content: 'Efectivo', styles: derecha },
             { content: 'Total', styles: derecha }, { content: 'Desc.', styles: derecha }, { content: 'Ganancia', styles: derecha }, 'Atendió', 'Estado']],
         body: m.ventas.length
-            ? m.ventas.map(v => [pdfTexto(v.hora), pdfTexto(v.metodo), pdfTexto(v.productos), montoORaya(v.yape), montoORaya(v.efectivo),
+            ? m.ventas.map(v => [pdfTexto(v.hora), pdfTexto(v.metodo), pdfTexto(v.productos),
+                v.codigoYape ? pdfTexto(`${formatMoney(v.yape)}\nCód. ${v.codigoYape}`) : montoORaya(v.yape), montoORaya(v.efectivo),
                 formatMoney(v.total), montoORaya(v.descuento), v.ganancia === null ? '—' : formatMoney(v.ganancia),
                 pdfTexto(v.atendio), pdfTexto(v.motivo ? `${v.estado}\n${v.motivo}` : v.estado)])
             : vacio('No hubo ventas este día.', 10),
         columnStyles: {
-            0: { cellWidth: 17, overflow: 'visible' }, 1: { cellWidth: 19 }, 3: { halign: 'right', cellWidth: 15 }, 4: { halign: 'right', cellWidth: 15 },
+            0: { cellWidth: 17, overflow: 'visible' }, 1: { cellWidth: 19 }, 3: { halign: 'right', cellWidth: 19 }, 4: { halign: 'right', cellWidth: 15 },
             5: { halign: 'right', cellWidth: 15, fontStyle: 'bold' }, 6: { halign: 'right', cellWidth: 12 },
             7: { halign: 'right', cellWidth: 15, textColor: RGB.verdeOk }, 8: { cellWidth: 20 }, 9: { cellWidth: 20 }
         },
@@ -310,6 +313,7 @@ const relleno = argb => ({ type: 'pattern', pattern: 'solid', fgColor: { argb } 
 const fuente = (extra = {}) => ({ name: 'Calibri', size: 11, color: { argb: COLOR.texto }, ...extra });
 const MONEDA = '"S/" #,##0.00';
 const MONEDA_O_RAYA = '"S/" #,##0.00;-"S/" #,##0.00;"—"'; // un 0 se ve "—", como en Historial
+const COLOR_YAPE = 'FF742F96'; // el morado de Yape / Plin en Historial
 
 function hoja(wb, nombre, m, anchos, filaEncabezado, horizontal) {
     const ws = wb.addWorksheet(nombre, {
@@ -433,13 +437,14 @@ export function construirExcelDia(ExcelJS, m) {
         ws.getRow(fin + 3).height = 28;
     }
 
-    // Hoja 2: cada venta.
+    // Hoja 2: cada venta (con el código de Yape / Plin al lado de su monto).
     const FILA_VENTAS = 4;
-    const wv = hoja(wb, 'Cada venta', m, [12, 22, 52, 13, 13, 13, 12, 13, 16, 18], FILA_VENTAS, true);
+    const COLUMNAS = 11;
+    const wv = hoja(wb, 'Cada venta', m, [12, 22, 52, 13, 14, 13, 13, 12, 13, 16, 18], FILA_VENTAS, true);
     wv.getRow(3).height = 8;
-    encabezado(wv, FILA_VENTAS, ['Hora', 'Método', 'Productos', 'Yape / Plin', 'Efectivo', 'Total', 'Descuento', 'Ganancia', 'Atendió', 'Estado'], [0, 3, 4, 5, 6, 7]);
+    encabezado(wv, FILA_VENTAS, ['Hora', 'Método', 'Productos', 'Yape / Plin', 'Código Yape / Plin', 'Efectivo', 'Total', 'Descuento', 'Ganancia', 'Atendió', 'Estado'], [0, 3, 4, 5, 6, 7, 8]);
     if (!m.ventas.length) {
-        wv.mergeCells(FILA_VENTAS + 1, 1, FILA_VENTAS + 1, 10);
+        wv.mergeCells(FILA_VENTAS + 1, 1, FILA_VENTAS + 1, COLUMNAS);
         celda(wv.getCell(FILA_VENTAS + 1, 1), 'No hubo ventas este día.', { color: COLOR.gris });
     }
     m.ventas.forEach((v, idx) => {
@@ -450,18 +455,19 @@ export function construirExcelDia(ExcelJS, m) {
         celda(r.getCell(2), v.metodo, { fondo, color: gris });
         celda(r.getCell(3), v.productos, { fondo, color: gris, ajustar: true });
         celda(r.getCell(4), v.yape, { numFmt: MONEDA_O_RAYA, fondo, color: gris });
-        celda(r.getCell(5), v.efectivo, { numFmt: MONEDA_O_RAYA, fondo, color: gris });
-        celda(r.getCell(6), v.total, { numFmt: MONEDA, negrita: true, fondo, color: gris });
-        celda(r.getCell(7), v.descuento, { numFmt: MONEDA_O_RAYA, fondo, color: gris });
-        celda(r.getCell(8), v.ganancia === null ? '—' : v.ganancia, {
+        celda(r.getCell(5), v.codigoYape || '—', { centro: true, fondo, color: gris || (v.codigoYape ? COLOR_YAPE : COLOR.grisClaro), negrita: Boolean(v.codigoYape) });
+        celda(r.getCell(6), v.efectivo, { numFmt: MONEDA_O_RAYA, fondo, color: gris });
+        celda(r.getCell(7), v.total, { numFmt: MONEDA, negrita: true, fondo, color: gris });
+        celda(r.getCell(8), v.descuento, { numFmt: MONEDA_O_RAYA, fondo, color: gris });
+        celda(r.getCell(9), v.ganancia === null ? '—' : v.ganancia, {
             numFmt: v.ganancia === null ? undefined : MONEDA, centro: v.ganancia === null, fondo,
             negrita: v.ganancia < 0, color: gris || (v.ganancia < 0 ? COLOR.rojo : COLOR.verdeOk)
         });
-        celda(r.getCell(9), v.atendio, { fondo, color: gris });
-        celda(r.getCell(10), v.motivo ? `${v.estado}: ${v.motivo}` : v.estado, { fondo, color: v.reembolsada ? COLOR.rojo : COLOR.verdeOk, ajustar: true });
+        celda(r.getCell(10), v.atendio, { fondo, color: gris });
+        celda(r.getCell(11), v.motivo ? `${v.estado}: ${v.motivo}` : v.estado, { fondo, color: v.reembolsada ? COLOR.rojo : COLOR.verdeOk, ajustar: true });
     });
     if (m.ventas.length) {
-        wv.autoFilter = { from: { row: FILA_VENTAS, column: 1 }, to: { row: FILA_VENTAS + m.ventas.length, column: 10 } };
+        wv.autoFilter = { from: { row: FILA_VENTAS, column: 1 }, to: { row: FILA_VENTAS + m.ventas.length, column: COLUMNAS } };
     }
     return wb;
 }

@@ -319,16 +319,41 @@ test('el SQL de cierres anteriores solo da totales de un día y no abre la tabla
 });
 
 test('el SQL de ventas de días anteriores da un día y un local a la vez, sin costos y sin abrir la tabla ventas', () => {
-    const sql = require('./helpers.cjs').read('supabase/06_ventas_dias_anteriores.sql');
-    assert.match(sql, /create or replace function public\.ventas_del_dia\(p_local text, p_dia date\)/);
-    assert.match(sql, /security definer set search_path = ''/);
-    assert.match(sql, /not public\.kalo_puede_operar\(p_local\)/);
-    assert.match(sql, /v\.fecha >= v_desde\s+and v\.fecha < v_hasta/);
-    assert.match(sql, /revoke all on function public\.ventas_del_dia\(text, date\) from public, anon;/);
-    assert.doesNotMatch(sql, /costo_total|subtotal/, 'no entrega costos');
-    assert.doesNotMatch(sql, /create policy|alter policy|grant select/i, 'no cambia los permisos de la tabla ventas');
-    // Las columnas que devuelve son las que la app pide para hoy
-    const columnas = sql.match(/select (v\.id[\s\S]*?)\s+from public\.ventas v/)[1].replace(/v\./g, '').split(',').map(c => c.trim());
-    const app = require('./helpers.cjs').read('history.js').match(/COLUMNAS_HISTORIAL = '([^']+)'/)[1].split(',').map(c => c.trim());
-    assert.deepEqual(columnas, app);
+    const { read } = require('./helpers.cjs');
+    const app = read('history.js').match(/COLUMNAS_HISTORIAL = '([^']+)'/)[1].split(',').map(c => c.trim());
+    // 06 la creó; 09 la vuelve a crear con el código de Yape.
+    for (const archivo of ['supabase/06_ventas_dias_anteriores.sql', 'supabase/09_yape_compras_mermas.sql']) {
+        const sql = read(archivo);
+        const funcion = sql.slice(sql.indexOf('create or replace function public.ventas_del_dia'));
+        const cuerpo = funcion.slice(0, funcion.indexOf('end $$;'));
+        assert.match(cuerpo, /create or replace function public\.ventas_del_dia\(p_local text, p_dia date\)/, archivo);
+        assert.match(cuerpo, /security definer set search_path = ''/, archivo);
+        assert.match(cuerpo, /not public\.kalo_puede_operar\(p_local\)/, archivo);
+        assert.match(cuerpo, /v\.fecha >= v_desde\s+and v\.fecha < v_hasta/, archivo);
+        assert.doesNotMatch(cuerpo, /costo_total|subtotal/, `${archivo}: no entrega costos`);
+        assert.doesNotMatch(sql, /create policy[^;]*public\.ventas\b|alter policy|grant select on public\.ventas/i, `${archivo}: no cambia los permisos de la tabla ventas`);
+        if (archivo.includes('09')) {
+            // Las columnas que devuelve son las que la app pide para hoy
+            const columnas = cuerpo.match(/select (v\.id[\s\S]*?)\s+from public\.ventas v/)[1].replace(/v\./g, '').split(',').map(c => c.trim());
+            assert.deepEqual(columnas, app);
+        }
+    }
+    assert.match(read('supabase/06_ventas_dias_anteriores.sql'), /revoke all on function public\.ventas_del_dia\(text, date\) from public, anon;/);
+    assert.match(read('supabase/09_yape_compras_mermas.sql'), /revoke all on function public\.registrar_venta, public\.reembolsar_venta, public\.ventas_del_dia,/);
+});
+
+test('el código de Yape / Plin se ve debajo del monto de Yape (escapado), y no en ventas en efectivo', async () => {
+    const t = setupHistory({ ventas: [
+        venta(1, { total: 5, efectivo: 0, yape: 5, metodo_pago: 'Yape', codigo_yape: '418', fecha: hoyHace(30) }),
+        venta(2, { total: 6, efectivo: 2, yape: 4, metodo_pago: 'Ambos', codigo_yape: '<b>9</b>', fecha: hoyHace(20) }),
+        venta(3, { total: 10, efectivo: 10, yape: 0, codigo_yape: '777', fecha: hoyHace(10) }),
+        venta(4, { total: 5, efectivo: 0, yape: 5, metodo_pago: 'Yape', fecha: hoyHace(5) })
+    ] });
+    await t.history.loadHistory();
+    assert.match(historyQuery(t).columns, /codigo_yape/, 'se pide el código');
+    const [sinCodigo, efectivo, ambos, yape] = t.ids.ventasList.children.map(row => row.innerHTML);
+    assert.match(yape, /yape-cell"><strong>S\/ 5\.00<\/strong> <small class="yape-code">Cód\. 418<\/small>/);
+    assert.match(ambos, /<small class="yape-code">Cód\. &lt;b&gt;9&lt;\/b&gt;<\/small>/);
+    assert.doesNotMatch(efectivo, /yape-code/, 'en efectivo no hay código que mostrar');
+    assert.doesNotMatch(sinCodigo, /yape-code/, 'venta antigua sin código');
 });

@@ -96,6 +96,18 @@ export function describeError(error) {
     return message;
 }
 
+// La base de datos no tiene esa función (falta ejecutar un SQL en Supabase).
+export function funcionFaltante(error) {
+    return String(error?.code || '') === 'PGRST202' || /Could not find the function/i.test(String(error?.message || ''));
+}
+
+// Código de la operación de Yape / Plin, sin espacios: de 3 a 30 números (se aceptan letras y guiones).
+// Devuelve null si no es válido.
+export function normalizarCodigoYape(texto) {
+    const codigo = String(texto ?? '').replace(/\s+/g, '');
+    return /^[0-9A-Za-z-]{3,30}$/.test(codigo) ? codigo : null;
+}
+
 // Unidades que el carrito necesita de cada producto (los combos se cuentan por sus componentes).
 export function stockRequerido(cart, combos) {
     const requerido = new Map();
@@ -180,6 +192,83 @@ export function ventasPorDia(ventas) {
         dias.set(key, dia);
     }
     return dias;
+}
+
+// --- Compras y mermas (tabla movimientos_stock, 09_yape_compras_mermas.sql) ---
+// Merma: lo que sale del stock sin venderse. Solo el admin la registra.
+export const MOTIVOS_MERMA = ['Vencido', 'Dañado o roto', 'Agua para la cafetera', 'Otro'];
+// El agua de la cafetera se usa en el local: es consumo, no una pérdida.
+export const MOTIVO_CONSUMO = 'Agua para la cafetera';
+export const TIPOS_MOVIMIENTO = { compra: 'Compra', merma: 'Merma', ajuste: 'Cambio a mano' };
+export const COLUMNAS_MOVIMIENTOS = 'id, fecha, local, producto_id, producto_nombre, tipo, cantidad, stock_antes, stock_despues, costo_unitario, motivo, nota, creado_por_email, anulado_en, anulado_por_email, motivo_anulacion';
+
+// Valor a precio de compra de un movimiento (siempre positivo).
+export function valorMovimiento(movimiento) {
+    return roundMoney(Math.abs(Number(movimiento?.cantidad) || 0) * (Number(movimiento?.costo_unitario) || 0));
+}
+
+// Un movimiento listo para mostrar (pantalla y Excel). Se pueden anular compras y mermas.
+export function detalleMovimiento(mv) {
+    const numero = valor => (valor === null || valor === undefined || valor === '' ? null : Number(valor));
+    const anulado = Boolean(mv?.anulado_en);
+    return {
+        id: mv?.id,
+        fecha: new Date(mv?.fecha),
+        tipo: TIPOS_MOVIMIENTO[mv?.tipo] || mv?.tipo || '—',
+        producto: String(mv?.producto_nombre ?? '').replace(/_/g, ' ').trim() || 'Producto',
+        cantidad: Number(mv?.cantidad) || 0,
+        antes: numero(mv?.stock_antes),
+        despues: numero(mv?.stock_despues),
+        costoUnit: Number(mv?.costo_unitario) || 0,
+        valor: valorMovimiento(mv),
+        detalle: [mv?.motivo, mv?.nota].filter(Boolean).join(' · '),
+        registro: nombreCorto(mv?.creado_por_email) || '—',
+        anulado,
+        anulable: !anulado && (mv?.tipo === 'compra' || mv?.tipo === 'merma'),
+        estado: anulado
+            ? `Anulado por ${nombreCorto(mv.anulado_por_email) || '—'}${mv.motivo_anulacion ? `: ${mv.motivo_anulacion}` : ''}`
+            : 'Vigente'
+    };
+}
+
+// Totales de un conjunto de movimientos. Los anulados se cuentan aparte.
+export function resumirMovimientos(movimientos) {
+    const r = {
+        compras: 0, unidadesCompradas: 0, valorCompras: 0,
+        mermas: 0, unidadesMerma: 0, valorMermas: 0, valorPerdidas: 0, valorConsumo: 0,
+        ajustes: 0, anulados: 0, porMotivo: []
+    };
+    const motivos = new Map();
+    for (const m of movimientos || []) {
+        if (m.anulado_en) {
+            r.anulados++;
+            continue;
+        }
+        const unidades = Math.abs(Number(m.cantidad) || 0);
+        const valor = valorMovimiento(m);
+        if (m.tipo === 'compra') {
+            r.compras++;
+            r.unidadesCompradas += unidades;
+            r.valorCompras += valor;
+        } else if (m.tipo === 'merma') {
+            r.mermas++;
+            r.unidadesMerma += unidades;
+            r.valorMermas += valor;
+            if (m.motivo === MOTIVO_CONSUMO) r.valorConsumo += valor;
+            else r.valorPerdidas += valor;
+            const motivo = m.motivo || 'Sin motivo';
+            const fila = motivos.get(motivo) || { motivo, registros: 0, unidades: 0, valor: 0, consumo: motivo === MOTIVO_CONSUMO };
+            fila.registros++;
+            fila.unidades += unidades;
+            fila.valor += valor;
+            motivos.set(motivo, fila);
+        } else if (m.tipo === 'ajuste') {
+            r.ajustes++;
+        }
+    }
+    for (const key of ['valorCompras', 'valorMermas', 'valorPerdidas', 'valorConsumo']) r[key] = roundMoney(r[key]);
+    r.porMotivo = [...motivos.values()].map(f => ({ ...f, valor: roundMoney(f.valor) })).sort((a, b) => b.valor - a.valor);
+    return r;
 }
 
 // Misma regla que la base de datos (08_solo_admin_reembolsa.sql): solo el admin reembolsa.

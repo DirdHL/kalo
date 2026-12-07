@@ -155,3 +155,51 @@ test('resumenProductos y nombreCorto', () => {
     assert.equal(u.nombreCorto('lasbrisas_kalo@gmail.com'), 'lasbrisas_kalo');
     assert.equal(u.nombreCorto(null), '');
 });
+
+test('normalizarCodigoYape: quita espacios, conserva ceros y rechaza lo que no es un código', () => {
+    assert.equal(u.normalizarCodigoYape(' 418 '), '418');
+    assert.equal(u.normalizarCodigoYape('0012 3456'), '00123456');
+    assert.equal(u.normalizarCodigoYape('AB-123'), 'AB-123');
+    for (const malo of ['', '12', null, undefined, '4'.repeat(31), '<b>418</b>', '41.8', '418;']) {
+        assert.equal(u.normalizarCodigoYape(malo), null, String(malo));
+    }
+});
+
+test('funcionFaltante reconoce cuando falta un SQL en la base', () => {
+    assert.equal(u.funcionFaltante({ code: 'PGRST202', message: '' }), true);
+    assert.equal(u.funcionFaltante({ message: 'Could not find the function public.registrar_merma' }), true);
+    assert.equal(u.funcionFaltante({ code: '42501', message: 'Solo el administrador' }), false);
+    assert.equal(u.funcionFaltante(null), false);
+});
+
+test('resumirMovimientos separa compras, mermas (pérdida y consumo), cambios a mano y anulados', () => {
+    const r = u.resumirMovimientos([
+        { tipo: 'compra', cantidad: 24, costo_unitario: 1.2 },
+        { tipo: 'compra', cantidad: 10, costo_unitario: 1, anulado_en: '2026-12-01T10:00:00Z' },
+        { tipo: 'merma', cantidad: -3, costo_unitario: 1.2, motivo: 'Vencido' },
+        { tipo: 'merma', cantidad: -1, costo_unitario: 2, motivo: 'Vencido' },
+        { tipo: 'merma', cantidad: -5, costo_unitario: 0.9, motivo: 'Agua para la cafetera' },
+        { tipo: 'ajuste', cantidad: 7, costo_unitario: 1 }
+    ]);
+    assert.deepEqual([r.compras, r.unidadesCompradas, r.valorCompras], [1, 24, 28.8]);
+    assert.deepEqual([r.mermas, r.unidadesMerma, r.valorMermas, r.valorPerdidas, r.valorConsumo], [3, 9, 10.1, 5.6, 4.5]);
+    assert.deepEqual([r.ajustes, r.anulados], [1, 1]);
+    assert.deepEqual(plain(r.porMotivo), [
+        { motivo: 'Vencido', registros: 2, unidades: 4, valor: 5.6, consumo: false },
+        { motivo: 'Agua para la cafetera', registros: 1, unidades: 5, valor: 4.5, consumo: true }
+    ]);
+    assert.equal(u.resumirMovimientos([]).valorCompras, 0);
+});
+
+test('detalleMovimiento deja cada registro listo para mostrar', () => {
+    const d = u.detalleMovimiento({ id: 3, fecha: '2026-12-03T14:00:00Z', tipo: 'merma', producto_nombre: 'Agua_Cielo', cantidad: -3,
+        stock_antes: 26, stock_despues: 23, costo_unitario: 1.2, motivo: 'Vencido', nota: 'Lote de octubre', creado_por_email: 'zzenisx1234@gmail.com' });
+    assert.deepEqual(plain({ ...d, fecha: d.fecha.toISOString() }), {
+        id: 3, fecha: '2026-12-03T14:00:00.000Z', tipo: 'Merma', producto: 'Agua Cielo', cantidad: -3, antes: 26, despues: 23,
+        costoUnit: 1.2, valor: 3.6, detalle: 'Vencido · Lote de octubre', registro: 'zzenisx1234', anulado: false, anulable: true, estado: 'Vigente'
+    });
+    const ajuste = u.detalleMovimiento({ tipo: 'ajuste', cantidad: 2, stock_antes: null, stock_despues: 2 });
+    assert.deepEqual([ajuste.tipo, ajuste.anulable, ajuste.antes], ['Cambio a mano', false, null]);
+    const anulado = u.detalleMovimiento({ tipo: 'compra', cantidad: 5, anulado_en: '2026-12-03T15:00:00Z', anulado_por_email: 'nuevohorizonte@gmail.com', motivo_anulacion: 'Eran 2' });
+    assert.deepEqual([anulado.anulable, anulado.estado], [false, 'Anulado por nuevohorizonte: Eran 2']);
+});

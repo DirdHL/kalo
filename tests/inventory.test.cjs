@@ -20,11 +20,30 @@ const XSS = '<img src=x onerror=alert(1)>';
 
 const row = (id, overrides = {}) => ({ id, nombre: `Producto ${id}`, categoria: 'Bebidas', codigo: null, precio_compra: 1, precio_venta: 2, stock: 5, alerta_stock: null, lotes: null, local: 'LAS BRISAS', activo: true, ...overrides });
 
+// Como registrar_compra / registrar_merma de 09: cambian el stock en la base y lo anotan.
+const registrarCompra = (params, db) => {
+    const p = db.productos.find(x => String(x.id) === String(params.p_producto) && x.local === params.p_local);
+    if (!p) throw new Error('No se encontró el producto en este local. Actualiza la pantalla.');
+    const antes = p.stock ?? 0;
+    p.stock = antes + params.p_cantidad;
+    (db.movimientos_stock ||= []).push({ tipo: 'compra', producto_id: p.id, cantidad: params.p_cantidad, stock_antes: antes, stock_despues: p.stock });
+    return { id: db.movimientos_stock.length, antes, despues: p.stock };
+};
+const registrarMerma = (params, db) => {
+    for (const { id, cantidad } of params.p_items) {
+        const p = db.productos.find(x => String(x.id) === String(id));
+        if (p.stock < cantidad) throw new Error(`No hay tanto stock de ${p.nombre}: quedan ${p.stock}.`);
+        (db.movimientos_stock ||= []).push({ tipo: 'merma', producto_id: p.id, cantidad: -cantidad, motivo: params.p_motivo, nota: params.p_nota });
+        p.stock -= cantidad;
+    }
+    return { productos: params.p_items.length, unidades: params.p_items.reduce((s, i) => s + i.cantidad, 0), valor: 0 };
+};
+
 function setupInventory({ products = [], comboItems = [], confirm = () => true, rpc = {}, nube = {}, fail = {}, opciones = {}, perfil = { rol: 'admin', esAdmin: true } } = {}) {
     const ids = elements(INV_IDS);
     ids.productName.value = 'Agua';
     ids.categoria.value = 'Bebidas';
-    const supabase = fakeSupabase({ tables: { productos: products, combo_items: comboItems }, rpc, fail });
+    const supabase = fakeSupabase({ tables: { productos: products, combo_items: comboItems }, rpc: { registrar_compra: registrarCompra, registrar_merma: registrarMerma, ...rpc }, fail });
     const state = { globalProducts: [], combos: new Map(), invFilteredProducts: [], invCurrentPage: 1, invItemsPerPage: 999999, currentLocal: 'LAS BRISAS', perfil };
     const alerts = [];
     const toasts = [];
@@ -320,34 +339,35 @@ function sumarEnTabla(t, id, valor, { tecla = false } = {}) {
     return t.ids.productList.dispatch('click', { target: { closest: sel => (sel === '.stock-add-btn' ? boton : null) } });
 }
 
-test('desde la tabla: tengo 15, llegan 20 y el stock queda en 35', async () => {
+test('desde la tabla: tengo 15, llegan 20 y el stock queda en 35 (y la compra queda anotada)', async () => {
     const t = setupInventory({ products: [row(1, { nombre: 'Agua', stock: 15 }), row(2, { stock: 3 })] });
     await t.inv.loadProducts();
     assert.match(t.ids.productList.children[1].innerHTML, /class="stock-add-input" data-prodid="1"/, 'cada fila tiene su cuadrito');
     await sumarEnTabla(t, 1, '20');
+    assert.deepEqual(plain(t.supabase.rpcCalls), [{ name: 'registrar_compra', params: { p_local: 'LAS BRISAS', p_producto: 1, p_cantidad: 20 } }],
+        'la base suma (sin pisar ventas hechas mientras tanto) y anota quién, cuándo y cuánto');
+    assert.equal(updates(t).length, 0, 'el stock ya no se escribe directo desde la app');
     assert.equal(t.supabase.db.productos[0].stock, 35);
     assert.equal(t.supabase.db.productos[1].stock, 3, 'los demás no cambian');
     assert.equal(t.toasts[0].message, 'Agua: 15 + 20 = 35 unidades.');
     assert.equal(t.state.globalProducts.find(p => p.id === 1).stock, 35, 'la tabla se vuelve a cargar');
-    const cambio = updates(t)[0];
-    assert.deepEqual(plain(cambio.payload), { stock: 35 });
-    assert.deepEqual(plain(cambio.filters), [['eq', 'id', 1], ['eq', 'local', 'LAS BRISAS'], ['eq', 'stock', 15]], 'solo si el stock sigue en 15');
+    assert.equal(t.supabase.db.movimientos_stock.length, 1);
 
     await sumarEnTabla(t, 1, '5', { tecla: true });
     assert.equal(t.supabase.db.productos[0].stock, 40, 'Enter también suma');
 });
 
-test('si se vende justo mientras se suma, no se pierde la venta', async () => {
-    let vendido = false;
-    const t = setupInventory({
-        products: [row(1, { stock: 15 })],
-        fail: { productos: (q, db) => { if (q.op === 'update' && !vendido) { vendido = true; db.productos[0].stock = 14; } } }
-    });
+test('si la base todavía no tiene registrar_compra (falta 09), avisa y no cambia el stock', async () => {
+    const t = setupInventory({ products: [row(1, { stock: 15 })], rpc: { registrar_compra: undefined } });
     await t.inv.loadProducts();
     await sumarEnTabla(t, 1, '20');
-    assert.equal(t.supabase.db.productos[0].stock, 34, '15 - 1 vendido + 20');
-    assert.equal(updates(t).length, 2, 'lo vuelve a intentar con el stock nuevo');
-    assert.equal(t.alerts.length, 0);
+    assert.equal(t.supabase.db.productos[0].stock, 15);
+    assert.match(t.alerts[0], /No se pudo sumar al stock: Falta una actualización de la base de datos \(09\)/);
+
+    const error = setupInventory({ products: [row(1, { stock: 15 })], rpc: { registrar_compra: () => { throw new Error('Solo el administrador registra compras.'); } } });
+    await error.inv.loadProducts();
+    await sumarEnTabla(error, 1, '20');
+    assert.match(error.alerts[0], /Solo el administrador registra compras/);
 });
 
 test('sumar a un producto sin stock registrado, y cantidades inválidas', async () => {
@@ -355,14 +375,14 @@ test('sumar a un producto sin stock registrado, y cantidades inválidas', async 
     await t.inv.loadProducts();
     await sumarEnTabla(t, 1, '12');
     assert.equal(t.supabase.db.productos[0].stock, 12);
-    assert.deepEqual(plain(updates(t)[0].filters.at(-1)), ['is', 'stock', null]);
+    assert.equal(t.toasts[0].message, 'Producto 1: 0 + 12 = 12 unidades.');
     assert.doesNotMatch(t.ids.productList.children[0].innerHTML, /stock-add-input/, 'un combo no tiene cuadrito (su stock es el de sus productos)');
 
     for (const malo of ['', '0', '-3', '1.5', 'abc', '100001']) {
         const u = setupInventory({ products: [row(1, { stock: 15 })] });
         await u.inv.loadProducts();
         await sumarEnTabla(u, 1, malo);
-        assert.equal(updates(u).length, 0, `"${malo}" no se suma`);
+        assert.equal(u.supabase.rpcCalls.length, 0, `"${malo}" no se suma`);
         assert.match(u.alerts[0], /cuántas unidades llegaron/);
     }
 });
@@ -378,6 +398,7 @@ test('al editar: "¿llegó mercadería?" suma al stock y muestra cuánto quedar�
     await t.save();
     assert.equal(t.supabase.db.productos[0].stock, 35);
     assert.equal(updates(t)[0].payload.stock, undefined, 'el formulario no pisa el stock: se suma aparte');
+    assert.deepEqual(plain(t.supabase.rpcCalls.map(c => c.name)), ['registrar_compra']);
     assert.match(t.ids.productStatusMsg.textContent, /Stock: 15 \+ 20 = 35/);
 });
 
@@ -568,4 +589,82 @@ test('el admin sí ve los botones de edición', async () => {
     assert.match(fila, /delete-btn/);
     assert.equal(t.ids.openModalBtn.classList.contains('hidden'), false);
     assert.equal(t.ids.openComboModalBtn.classList.contains('hidden'), false);
+});
+
+// --- Alertas: retirar un lote vencido lo descuenta del stock como merma ---
+const clickDepurar = (t, prodId, loteIdx = 0) => t.ids.alertsList.dispatch('click', {
+    target: { closest: sel => (sel === '.depurar-btn' ? { getAttribute: n => (n === 'data-prodid' ? String(prodId) : String(loteIdx)) } : null) }
+});
+const enDias = dias => { const d = new Date(); d.setDate(d.getDate() + dias); return utils().toDateInputValue(d); };
+
+test('depurar un lote vencido pregunta cuántas unidades se botaron y las descuenta como merma', async () => {
+    const preguntas = [];
+    const t = setupInventory({
+        products: [row(1, { nombre: 'Yogurt', stock: 15, lotes: [{ qty: 4, vencimiento: '2020-01-01' }, { qty: 6, vencimiento: enDias(90) }] })],
+        nube: { customPrompt: async (mensaje, titulo, icono, placeholder) => { preguntas.push({ mensaje, titulo, placeholder }); return '3'; } }
+    });
+    await t.inv.loadProducts();
+    await clickDepurar(t, 1, 0);
+    assert.equal(preguntas.length, 1);
+    assert.match(preguntas[0].mensaje, /¿Cuántas unidades vencidas de "Yogurt" retiraste\? Se descuentan del stock como merma/);
+    assert.match(preguntas[0].mensaje, /El lote era de 4 y en stock hay 15/);
+    assert.equal(preguntas[0].placeholder, 'Ej. 4');
+    assert.deepEqual(plain(t.supabase.rpcCalls), [{
+        name: 'registrar_merma',
+        params: { p_local: 'LAS BRISAS', p_items: [{ id: 1, cantidad: 3 }], p_motivo: 'Vencido', p_nota: 'Lote que vencía el 2020-01-01' }
+    }]);
+    assert.equal(t.supabase.db.productos[0].stock, 12);
+    assert.deepEqual(plain(t.supabase.db.productos[0].lotes), [{ qty: 6, vencimiento: enDias(90) }], 'el lote vencido sale de las alertas');
+    assert.match(t.alerts.at(-1), /Se descontaron 3 unidades del stock como merma \(Vencido\)/);
+});
+
+test('depurar: 0 unidades solo quita el lote; cancelar, una cantidad inválida o mayor al stock no hacen nada', async () => {
+    const lote = { qty: 4, vencimiento: '2020-01-01' };
+    const conRespuesta = respuesta => setupInventory({
+        products: [row(1, { nombre: 'Yogurt', stock: 2, lotes: [lote] })],
+        nube: { customPrompt: async () => respuesta }
+    });
+    const cero = conRespuesta('0');
+    await cero.inv.loadProducts();
+    await clickDepurar(cero, 1);
+    assert.equal(cero.supabase.rpcCalls.length, 0, 'ya se habían vendido: no es merma');
+    assert.equal(cero.supabase.db.productos[0].lotes, null);
+    assert.match(cero.alerts.at(-1), /Lote depurado con éxito/);
+
+    for (const respuesta of [null, '', '1.5', '-1', 'abc', '3']) {
+        const t = conRespuesta(respuesta);
+        await t.inv.loadProducts();
+        await clickDepurar(t, 1);
+        assert.equal(t.supabase.rpcCalls.length, 0, String(respuesta));
+        assert.equal(updates(t).length, 0, String(respuesta));
+        assert.deepEqual(plain(t.supabase.db.productos[0].lotes), [lote]);
+    }
+    const mayor = conRespuesta('3');
+    await mayor.inv.loadProducts();
+    await clickDepurar(mayor, 1);
+    assert.match(mayor.alerts[0], /En stock solo hay 2 de "Yogurt"/);
+});
+
+test('depurar un lote que solo está por vencer no descuenta stock; si la merma falla, el lote se queda', async () => {
+    let preguntas = 0;
+    const porVencer = setupInventory({
+        products: [row(1, { stock: 15, lotes: [{ qty: 4, vencimiento: enDias(5) }] })],
+        nube: { customPrompt: async () => { preguntas++; return '4'; } }
+    });
+    await porVencer.inv.loadProducts();
+    await clickDepurar(porVencer, 1);
+    assert.equal(preguntas, 0, 'solo pide confirmar');
+    assert.equal(porVencer.supabase.rpcCalls.length, 0);
+    assert.equal(porVencer.supabase.db.productos[0].lotes, null);
+    assert.equal(porVencer.supabase.db.productos[0].stock, 15);
+
+    const falla = setupInventory({
+        products: [row(1, { stock: 15, lotes: [{ qty: 4, vencimiento: '2020-01-01' }] })],
+        rpc: { registrar_merma: undefined },
+        nube: { customPrompt: async () => '4' }
+    });
+    await falla.inv.loadProducts();
+    await clickDepurar(falla, 1);
+    assert.match(falla.alerts[0], /No se pudo descontar del stock: Falta una actualización de la base de datos \(09\)/);
+    assert.equal(updates(falla).length, 0, 'el lote no se quita si no se pudo descontar');
 });

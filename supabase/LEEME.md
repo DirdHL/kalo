@@ -6,6 +6,7 @@ Esta carpeta guarda la seguridad de Kalo **dentro de la base de datos**. La app 
 - Nadie sin sesión puede leer ni tocar productos o ventas.
 - Las ventas y reembolsos se hacen con funciones que validan todo y se ejecutan completas o no se ejecutan: `registrar_venta`, `reembolsar_venta` y `crear_combo`.
 - Reembolsos: con `08`, solo el admin (oficina) reembolsa, cualquier venta y día; la vendedora ya no puede. Sin `08`, el cajero podía hacerlo hasta 15 minutos después de cobrar. Queda quién, cuándo y por qué.
+- Con `09`, cada venta por Yape / Plin guarda el **código de la operación**, y queda un **registro de compras y mermas** (tabla `movimientos_stock`) que solo ve el admin: cada mercadería que se suma al stock, cada merma (vencidos, dañados, agua para la cafetera) y cada cambio a mano del "Stock total", con quién y cuándo. Nadie escribe ese registro directo: lo llenan las funciones `registrar_compra`, `registrar_merma` y `anular_movimiento` (solo admin) y un trigger que anota los cambios a mano.
 
 | Archivo | Qué hace | Cuándo |
 |---|---|---|
@@ -17,6 +18,7 @@ Esta carpeta guarda la seguridad de Kalo **dentro de la base de datos**. La app 
 | `06_ventas_dias_anteriores.sql` | Función `ventas_del_dia`: la vendedora ve todas las ventas de un día anterior de su local (sin costos), un día a la vez | Cuando quieras que las vendedoras vean las ventas de días anteriores |
 | `07_solo_admin_edita_productos.sql` | Solo el admin crea, edita, borra productos y suma stock; también combos e imágenes. La vendedora solo ve el inventario y vende | Cuando quieras quitarle a las vendedoras la edición. Si vuelves a ejecutar `01` o `04`, ejecuta `07` otra vez después |
 | `08_solo_admin_reembolsa.sql` | Solo el admin reembolsa o anula ventas; la vendedora ya no puede, ni dentro de los 15 minutos | Cuando quieras que solo la oficina anule ventas. Si vuelves a ejecutar `01`, ejecuta `08` otra vez después |
+| `09_yape_compras_mermas.sql` | Código de Yape / Plin en cada venta; registro de compras y mermas (solo admin); botón Merma de la caja. Incluye lo de `06` y `08` | **Antes** de publicar la versión con "Compras y mermas". Si vuelves a ejecutar `01`, `06` u `08`, ejecuta `09` otra vez después |
 | `usuarios.sql` | Ver, agregar o quitar cuentas | Cuando cambie el personal |
 | `diagnostico.sql` | Muestra estructura, políticas y cuentas (solo lectura) | Si algo falla |
 

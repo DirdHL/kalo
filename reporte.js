@@ -1,5 +1,5 @@
 // Reporte profesional en Excel: cálculos (puros) + armado del libro con ExcelJS + gráficos.
-import { roundMoney, resumirVentas, estadoVencimiento, parseLocalDate, nombreCorto, toDateInputValue, toMonthInputValue, formatMoney, montosDeVenta } from "./utils.js";
+import { roundMoney, resumirVentas, estadoVencimiento, parseLocalDate, nombreCorto, toDateInputValue, toMonthInputValue, formatMoney, montosDeVenta, resumirMovimientos, detalleMovimiento } from "./utils.js";
 import { localPorId } from "./constants.js";
 
 export const NOMBRES_MESES = ['Enero', 'Febrero', 'Marzo', 'Abril', 'Mayo', 'Junio', 'Julio', 'Agosto', 'Setiembre', 'Octubre', 'Noviembre', 'Diciembre'];
@@ -95,7 +95,9 @@ function agregar(mapa, clave, crear) {
     return mapa.get(clave);
 }
 
-export function calcularReporte({ ventas = [], ventasPrevias = [], productos = [], rango, locales = [], generadoPor = '', ahora = new Date() }) {
+// movimientos: compras, mermas y cambios a mano del periodo (movimientos_stock).
+// null si no se pudieron leer (por ejemplo, si falta 09 en la base de datos).
+export function calcularReporte({ ventas = [], ventasPrevias = [], productos = [], movimientos = [], rango, locales = [], generadoPor = '', ahora = new Date() }) {
     const multi = locales.length > 1;
     const validas = ventas.filter(v => v.estado !== 'reembolsada');
     const reembolsadas = ventas.filter(v => v.estado === 'reembolsada');
@@ -255,7 +257,10 @@ export function calcularReporte({ ventas = [], ventasPrevias = [], productos = [
             productos: resumenDeItems(venta),
             subtotal: roundMoney(venta.subtotal == null ? total + (Number(venta.descuento) || 0) : Number(venta.subtotal) || 0),
             descuento: roundMoney(Number(venta.descuento) || 0), total: roundMoney(total),
-            efectivo: roundMoney(efectivo), yape: roundMoney(yape), costo: roundMoney(costo),
+            efectivo: roundMoney(efectivo), yape: roundMoney(yape),
+            // Texto, para que el Excel no le quite los ceros de adelante.
+            codigoYape: yape > 0 && venta.codigo_yape ? String(venta.codigo_yape) : '',
+            costo: roundMoney(costo),
             margen: roundMoney(total - costo), reembolsada: venta.estado === 'reembolsada',
             estado: venta.estado === 'reembolsada' ? 'Reembolsada' : 'Completada'
         };
@@ -312,6 +317,15 @@ export function calcularReporte({ ventas = [], ventasPrevias = [], productos = [
     porVencer.sort((a, b) => a.vence - b.vence);
     stockBajo.sort((a, b) => a.stock - b.stock);
     inventario.sort((a, b) => a.local.localeCompare(b.local) || a.producto.localeCompare(b.producto));
+
+    // Compras y mermas del periodo (los anulados se listan pero no suman).
+    const conMovimientos = Array.isArray(movimientos);
+    const listaMovimientos = (conMovimientos ? movimientos : [])
+        .filter(mv => mv && !Number.isNaN(new Date(mv.fecha).getTime()))
+        .sort((a, b) => new Date(a.fecha) - new Date(b.fecha) || (Number(a.id) || 0) - (Number(b.id) || 0))
+        .map(mv => ({ ...detalleMovimiento(mv), local: nombreLocal(mv.local) }));
+    const resumenMov = resumirMovimientos(conMovimientos ? movimientos : []);
+
     const sumar = (lista, clave) => roundMoney(lista.reduce((s, x) => s + (Number(x[clave]) || 0), 0));
     const perdidas = {
         bajoCosto, totalBajoCosto: sumar(bajoCosto, 'perdida'),
@@ -319,9 +333,12 @@ export function calcularReporte({ ventas = [], ventasPrevias = [], productos = [
         porVencer, totalPorVencer: sumar(porVencer, 'valor'),
         sinCosto, stockBajo,
         descuentos: totales.descuentos, conDescuento: totales.conDescuento,
-        reembolsos: totales.reembolsos, cantidadReembolsos: totales.cantidadReembolsos
+        reembolsos: totales.reembolsos, cantidadReembolsos: totales.cantidadReembolsos,
+        // Mermas registradas: vencidos, dañados u otros son pérdida; el agua de la cafetera es consumo del local.
+        mermas: resumenMov.porMotivo.filter(f => !f.consumo), totalMermas: resumenMov.valorPerdidas,
+        consumo: resumenMov.porMotivo.filter(f => f.consumo), totalConsumo: resumenMov.valorConsumo
     };
-    perdidas.totalReales = roundMoney(perdidas.totalBajoCosto + perdidas.totalVencidos);
+    perdidas.totalReales = roundMoney(perdidas.totalBajoCosto + perdidas.totalVencidos + perdidas.totalMermas);
 
     // Comparación con el periodo anterior
     const variacion = (actual, anterior, pct) => {
@@ -366,6 +383,7 @@ export function calcularReporte({ ventas = [], ventasPrevias = [], productos = [
     if (topMargen && topMargen.margen > 0) destacados.push(`Producto que más ganancia dejó: ${topMargen.producto} (${formatMoney(topMargen.margen)} de ganancia).`);
     if (multi && listaLocales[0]) destacados.push(`Local con más ventas: ${listaLocales[0].local} (${pctTexto(listaLocales[0].participacion)} del total).`);
     if (perdidas.totalReales > 0) destacados.push(`Pérdidas reales: ${formatMoney(perdidas.totalReales)} (ver la hoja "Pérdidas y alertas").`);
+    if (resumenMov.compras > 0) destacados.push(`Compras registradas: ${resumenMov.unidadesCompradas} unidades, ${formatMoney(resumenMov.valorCompras)} a precio de compra (ver la hoja "Compras y mermas").`);
 
     return {
         titulo: rango.titulo, tituloAnterior: rango.tituloAnterior, periodo: rango.periodo, archivo: rango.archivo,
@@ -375,7 +393,8 @@ export function calcularReporte({ ventas = [], ventasPrevias = [], productos = [
         totales, anteriores, comparacion, serie, porDiaSemana, porHora,
         productos: listaProductos, categorias: listaCategorias, locales: listaLocales, vendedoras: listaVendedoras,
         metodos: [{ metodo: 'Efectivo', monto: totales.efectivo }, { metodo: 'Yape / Plin', monto: totales.yape }],
-        detalle, reembolsos: listaReembolsos, perdidas, inventario, destacados
+        detalle, reembolsos: listaReembolsos, perdidas, inventario, destacados,
+        movimientos: listaMovimientos, resumenMovimientos: resumenMov, conMovimientos
     };
 }
 
@@ -408,6 +427,7 @@ const borde = { style: 'thin', color: { argb: COLOR.borde } };
 const BORDES = { top: borde, left: borde, bottom: borde, right: borde };
 const relleno = argb => ({ type: 'pattern', pattern: 'solid', fgColor: { argb } });
 const fuente = (extra = {}) => ({ name: 'Calibri', size: 11, color: { argb: COLOR.texto }, ...extra });
+const COLOR_YAPE = 'FF742F96'; // el morado de Yape / Plin en Historial
 
 export function construirExcel(ExcelJS, m, graficos = {}) {
     const wb = new ExcelJS.Workbook();
@@ -556,7 +576,7 @@ export function construirExcel(ExcelJS, m, graficos = {}) {
         { titulo: 'Número de ventas', valor: t.cantidad, fmt: FMT.entero, color: COLOR.texto, detalle: variacionTexto('cantidad', true) },
         { titulo: 'Ticket promedio', valor: t.ticket, fmt: FMT.moneda, color: COLOR.texto, detalle: variacionTexto('ticket', true) },
         { titulo: 'Descuentos otorgados', valor: t.descuentos, fmt: FMT.moneda, color: 'FF9A5908', detalle: { texto: `${t.conDescuento} ventas con descuento`, color: COLOR.gris } },
-        { titulo: 'Pérdidas reales', valor: m.perdidas.totalReales, fmt: FMT.moneda, color: COLOR.rojo, detalle: { texto: 'Vendido bajo costo + mercadería vencida', color: COLOR.gris } }
+        { titulo: 'Pérdidas reales', valor: m.perdidas.totalReales, fmt: FMT.moneda, color: COLOR.rojo, detalle: { texto: 'Bajo costo + vencidos + mermas', color: COLOR.gris } }
     ];
     tarjetas.forEach((tarjeta, i) => {
         const fila = 5 + Math.floor(i / 3) * 4;
@@ -643,9 +663,13 @@ export function construirExcel(ExcelJS, m, graficos = {}) {
     // Pérdidas (resumen)
     const p = m.perdidas;
     fila = seccion(resumen, fila + 1, 'Pérdidas y alertas', 6);
+    const unidadesDe = lista => lista.reduce((s, x) => s + x.unidades, 0);
+    const registrosDe = lista => lista.reduce((s, x) => s + x.registros, 0);
     const lineasPerdidas = [
         ['Vendido por debajo de su costo', p.totalBajoCosto, `${p.bajoCosto.length} productos`, true],
         ['Mercadería vencida en stock (hoy, a precio de compra)', p.totalVencidos, `${p.vencidos.length} lotes`, true],
+        ['Mermas registradas: vencidos, dañados u otros (a precio de compra)', p.totalMermas, `${unidadesDe(p.mermas)} unidades`, true],
+        ['Consumo del local: agua para la cafetera (a precio de compra)', p.totalConsumo, `${unidadesDe(p.consumo)} unidades`, false],
         ['Mercadería que vence en 30 días (hoy)', p.totalPorVencer, `${p.porVencer.length} lotes`, false],
         ['Descuentos otorgados', p.descuentos, `${p.conDescuento} ventas`, false],
         ['Ventas reembolsadas (dinero devuelto)', p.reembolsos, `${p.cantidadReembolsos} ventas`, false],
@@ -678,8 +702,9 @@ export function construirExcel(ExcelJS, m, graficos = {}) {
         ...(m.multi ? [['Locales', 'Comparación entre los tres locales.']] : []),
         ['Vendedoras', 'Ventas, descuentos y reembolsos por cuenta que cobró.'],
         ['Pérdidas y alertas', 'Ventas bajo costo, mercadería vencida o por vencer, stock bajo.'],
-        ['Ventas', 'Cada venta del periodo, una por fila (se puede filtrar).'],
+        ['Ventas', 'Cada venta del periodo, una por fila, con el código de Yape / Plin (se puede filtrar).'],
         ['Reembolsos', 'Ventas reembolsadas: quién, cuándo y por qué.'],
+        ['Compras y mermas', 'Mercadería que entró al stock y lo que salió sin venderse: quién y cuándo.'],
         ['Inventario', 'Foto del inventario al momento de descargar, valorizado.']
     ];
     for (const [nombre, descripcion] of contenido) {
@@ -698,7 +723,7 @@ export function construirExcel(ExcelJS, m, graficos = {}) {
         'Ventas: lo cobrado a los clientes, ya restados los descuentos. Las ventas reembolsadas no se cuentan.',
         'Ganancia: ventas menos lo que costó comprar esa mercadería. Todavía faltaría restar alquiler, sueldos y otros gastos.',
         'Ticket promedio: lo que gasta en promedio cada cliente (ventas ÷ número de ventas).',
-        'Pérdidas reales: productos vendidos por debajo de lo que costaron, más la mercadería vencida que sigue en stock.',
+        'Pérdidas reales: productos vendidos por debajo de lo que costaron, la mercadería vencida que sigue en stock y las mermas registradas (el agua de la cafetera va aparte: es consumo del local).',
         'Los montos de productos y categorías son antes de los descuentos del ticket; por eso pueden sumar un poco más que las ventas.',
         'Inventario y vencimientos muestran el estado al momento de descargar, no el del periodo elegido.'
     ];
@@ -828,6 +853,8 @@ export function construirExcel(ExcelJS, m, graficos = {}) {
     ], [
         { concepto: 'Productos vendidos por debajo de su costo', tipo: 'Pérdida real', casos: p.bajoCosto.length, monto: p.totalBajoCosto },
         { concepto: 'Mercadería vencida que sigue en stock (a precio de compra)', tipo: 'Pérdida real', casos: p.vencidos.length, monto: p.totalVencidos },
+        { concepto: 'Mermas registradas: vencidos, dañados u otros (a precio de compra)', tipo: 'Pérdida real', casos: registrosDe(p.mermas), monto: p.totalMermas },
+        { concepto: 'Consumo del local: agua para la cafetera (a precio de compra)', tipo: 'Consumo', casos: registrosDe(p.consumo), monto: p.totalConsumo },
         { concepto: 'Mercadería que vence en los próximos 30 días (a precio de compra)', tipo: 'En riesgo', casos: p.porVencer.length, monto: p.totalPorVencer },
         { concepto: 'Descuentos otorgados', tipo: 'Se dejó de cobrar', casos: p.conDescuento, monto: p.descuentos },
         { concepto: 'Ventas reembolsadas', tipo: 'Dinero devuelto', casos: p.cantidadReembolsos, monto: p.reembolsos }
@@ -840,6 +867,16 @@ export function construirExcel(ExcelJS, m, graficos = {}) {
         { titulo: 'Costo', clave: 'costo', formato: 'moneda' },
         { titulo: 'Pérdida', clave: 'perdida', formato: 'moneda', fuente: () => ({ bold: true, color: { argb: COLOR.rojo } }) }
     ], p.bajoCosto, { filtro: false, congelar: false, vacio: 'Ningún producto se vendió por debajo de su costo.' });
+    f = seccion(perdHoja, f, 'Mermas registradas, por motivo', 6);
+    f = tabla(perdHoja, f, [
+        { titulo: 'Motivo', clave: 'motivo', ajustar: true },
+        { titulo: 'Tipo', valor: r => (r.consumo ? 'Consumo del local' : 'Pérdida real') },
+        { titulo: 'Unidades', clave: 'unidades', formato: 'entero' },
+        { titulo: 'Valor a precio de compra', clave: 'valor', formato: 'moneda', fuente: r => (r.consumo ? null : { bold: true, color: { argb: COLOR.rojo } }) }
+    ], [...p.mermas, ...p.consumo], {
+        filtro: false, congelar: false,
+        vacio: m.conMovimientos ? 'No se registraron mermas en este periodo.' : 'No se pudieron leer las mermas (falta la actualización 09 de la base de datos).'
+    });
     f = seccion(perdHoja, f, 'Mercadería vencida en stock', 6);
     const columnasLote = (etiquetaFecha, etiquetaValor) => [
         { titulo: 'Producto', clave: 'producto', ajustar: true },
@@ -881,15 +918,16 @@ export function construirExcel(ExcelJS, m, graficos = {}) {
         { titulo: 'Total', clave: 'total', formato: 'moneda' },
         { titulo: 'Efectivo', clave: 'efectivo', formato: 'monedaRaya' },
         { titulo: 'Yape / Plin', clave: 'yape', formato: 'monedaRaya' },
+        { titulo: 'Código Yape / Plin', valor: r => r.codigoYape || null, fuente: r => (r.codigoYape && !r.reembolsada ? { bold: true, color: { argb: COLOR_YAPE } } : null) },
         { titulo: 'Costo', clave: 'costo', formato: 'moneda' },
         { titulo: 'Ganancia', clave: 'margen', formato: 'moneda' },
         { titulo: 'Estado', clave: 'estado', fuente: r => (r.reembolsada ? { bold: true, color: { argb: COLOR.rojo } } : { color: { argb: COLOR.verdeOk } }) }
     ];
     const ventasHoja = hoja('Ventas', {
         color: COLOR.gris, titulo: 'Detalle de ventas',
-        anchos: [10, 11, 7, ...(m.multi ? [15] : []), 16, 15, 52, 12, 11, 12, 12, 12, 11, 11, 13]
+        anchos: [10, 11, 7, ...(m.multi ? [15] : []), 16, 15, 52, 12, 11, 12, 12, 12, 15, 11, 11, 13]
     });
-    f = nota(ventasHoja, 3, 'Usa las flechas del encabezado para filtrar (por ejemplo, por método o estado). Las ventas reembolsadas aparecen en gris y no suman en el total.', columnasVentas.length);
+    f = nota(ventasHoja, 3, 'Usa las flechas del encabezado para filtrar (por ejemplo, por método o estado). Las ventas reembolsadas aparecen en gris y no suman en el total. El código de Yape / Plin sirve para compararlo con los movimientos del celular.', columnasVentas.length);
     const filasVentas = m.detalle.map(r => ({ ...r, id: Number.isFinite(Number(r.id)) ? Number(r.id) : r.id, __estilo: r.reembolsada ? { font: { color: { argb: COLOR.grisClaro }, italic: true } } : {} }));
     tabla(ventasHoja, f + 1, columnasVentas, filasVentas, {
         vacio: 'No hubo ventas en este periodo.',
@@ -913,6 +951,47 @@ export function construirExcel(ExcelJS, m, graficos = {}) {
     ], m.reembolsos, {
         vacio: 'No hubo reembolsos en este periodo.',
         totales: m.reembolsos.length ? { total: t.reembolsos } : null
+    });
+
+    // ----- Compras y mermas -----
+    const rm = m.resumenMovimientos;
+    const movHoja = hoja('Compras y mermas', {
+        color: COLOR.ambar, titulo: 'Compras y mermas',
+        anchos: [11, 7, ...(m.multi ? [15] : []), 14, 34, 10, 10, 10, 12, 13, 34, 15, 30]
+    });
+    const columnasMov = [
+        { titulo: 'Fecha', valor: r => fechaExcel(r.fecha), formato: 'fecha' },
+        { titulo: 'Hora', valor: r => fechaExcel(r.fecha), formato: 'hora' },
+        ...(m.multi ? [{ titulo: 'Local', clave: 'local' }] : []),
+        { titulo: 'Tipo', clave: 'tipo', fuente: r => (r.anulado ? null : { bold: true, color: { argb: r.tipo === 'Compra' ? COLOR.verdeOk : r.tipo === 'Merma' ? COLOR.rojo : 'FF9A5908' } }) },
+        { titulo: 'Producto', clave: 'producto', ajustar: true },
+        { titulo: 'Cantidad', clave: 'cantidad', formato: '+#,##0;-#,##0;0' },
+        { titulo: 'Stock antes', clave: 'antes', formato: 'entero' },
+        { titulo: 'Stock después', clave: 'despues', formato: 'entero' },
+        { titulo: 'Costo unitario', clave: 'costoUnit', formato: 'moneda' },
+        { titulo: 'Valor a precio de compra', clave: 'valor', formato: 'moneda' },
+        { titulo: 'Motivo / nota', clave: 'detalle', ajustar: true },
+        { titulo: 'Registró', clave: 'registro' },
+        { titulo: 'Estado', clave: 'estado', ajustar: true, fuente: r => (r.anulado ? { bold: true, color: { argb: COLOR.rojo } } : { color: { argb: COLOR.verdeOk } }) }
+    ];
+    f = nota(movHoja, 3, 'Compra: mercadería que se sumó al stock. Merma: lo que salió sin venderse (vencidos, dañados, agua para la cafetera). Cambio a mano: alguien cambió el "Stock total" de un producto. Los anulados aparecen en gris y no suman.', columnasMov.length);
+    f = seccion(movHoja, f + 1, 'Resumen del periodo', columnasMov.length);
+    f = tabla(movHoja, f, [
+        { titulo: 'Concepto', clave: 'concepto', ajustar: true },
+        { titulo: 'Registros', clave: 'registros', formato: 'entero' },
+        { titulo: 'Unidades', clave: 'unidades', formato: 'entero' },
+        { titulo: 'Valor a precio de compra', clave: 'valor', formato: 'moneda' }
+    ], [
+        { concepto: 'Compras (mercadería que entró)', registros: rm.compras, unidades: rm.unidadesCompradas, valor: rm.valorCompras },
+        { concepto: 'Mermas: vencidos, dañados u otros (pérdida)', registros: registrosDe(m.perdidas.mermas), unidades: unidadesDe(m.perdidas.mermas), valor: rm.valorPerdidas },
+        { concepto: 'Mermas: agua para la cafetera (consumo del local)', registros: registrosDe(m.perdidas.consumo), unidades: unidadesDe(m.perdidas.consumo), valor: rm.valorConsumo },
+        { concepto: 'Cambios a mano del stock total', registros: rm.ajustes, unidades: null, valor: null },
+        { concepto: 'Anulados (no suman)', registros: rm.anulados, unidades: null, valor: null }
+    ], { filtro: false, congelar: false });
+    f = seccion(movHoja, f, 'Cada registro', columnasMov.length);
+    const filasMov = m.movimientos.map(r => ({ ...r, __estilo: r.anulado ? { font: { color: { argb: COLOR.grisClaro }, italic: true } } : {} }));
+    tabla(movHoja, f, columnasMov, filasMov, {
+        vacio: m.conMovimientos ? 'No hubo compras ni mermas registradas en este periodo.' : 'No se pudieron leer las compras y mermas (falta la actualización 09 de la base de datos).'
     });
 
     // ----- Inventario -----

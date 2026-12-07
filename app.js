@@ -4,6 +4,7 @@ import { setupInventory } from "./inventory.js";
 import { setupPOS } from "./pos.js";
 import { setupHistory } from "./history.js";
 import { setupStats } from "./stats.js";
+import { setupMovimientos } from "./movimientos.js";
 import { setupScanner } from "./scanner.js";
 import { state } from "./state.js";
 import { localPorId } from "./constants.js";
@@ -12,10 +13,13 @@ import { localPorId } from "./constants.js";
 const VISTAS = {
     pos: 'posView',
     inventario: 'dashboardCard',
+    movimientos: 'movimientosView',
     historial: 'historyView',
     estadisticas: 'statsView',
     alertas: 'alertsView'
 };
+// Solo para admins (la base de datos aplica la misma regla).
+const SOLO_ADMIN = ['estadisticas', 'movimientos'];
 
 setupUI();
 
@@ -24,6 +28,7 @@ const localLabel = document.getElementById('localLabel');
 const changeLocalBtn = document.getElementById('changeLocalBtn');
 const mfaSetupBtn = document.getElementById('mfaSetupBtn');
 const navStatsBtn = document.getElementById('navStatsBtn');
+const navMovBtn = document.getElementById('navMovBtn');
 const logoutBtn = document.getElementById('logoutBtn');
 
 const pos = setupPOS({
@@ -37,6 +42,9 @@ const history = setupHistory({
     onStockChanged: () => inventory.loadProducts()
 });
 const stats = setupStats();
+const movimientos = setupMovimientos({
+    onStockChanged: () => inventory.loadProducts()
+});
 
 setupScanner({
     onBarcodeScanned: product => {
@@ -45,17 +53,18 @@ setupScanner({
     }
 });
 
-// Estadísticas (mes, margen, más vendidos, Excel) es solo para admins. Las
-// vendedoras ven lo del día en Historial; la base de datos aplica la misma regla.
+// Estadísticas (mes, margen, más vendidos, Excel) y Compras y mermas son solo para
+// admins. Las vendedoras ven lo del día en Historial; la base de datos aplica la misma regla.
 function mostrarVista(vista) {
     if (!state.perfil) return;
-    if (vista === 'estadisticas' && !state.perfil.esAdmin) return;
+    if (SOLO_ADMIN.includes(vista) && !state.perfil.esAdmin) return;
     for (const [nombre, id] of Object.entries(VISTAS)) {
         document.getElementById(id)?.classList.toggle('hidden', nombre !== vista);
     }
     navButtons.forEach(button => button.classList.toggle('active', button.dataset.view === vista));
     if (vista === 'historial') history.loadHistory();
     if (vista === 'estadisticas') stats.calcularEstadisticas();
+    if (vista === 'movimientos') movimientos.cargar();
 }
 
 function actualizarCabecera() {
@@ -64,6 +73,7 @@ function actualizarCabecera() {
     if (localLabel) localLabel.textContent = local ? `📍 ${local.nombre}` : '';
     changeLocalBtn?.classList.toggle('hidden', !esAdmin);
     navStatsBtn?.classList.toggle('hidden', !esAdmin);
+    navMovBtn?.classList.toggle('hidden', !esAdmin);
     mfaSetupBtn?.classList.toggle('hidden', !(state.perfil?.rol === 'admin' && state.mfaPendiente));
     document.title = local ? `Kalo | ${local.nombre}` : 'Kalo | Punto de venta';
 }
@@ -77,12 +87,14 @@ const auth = setupAuth({
         actualizarCabecera();
         pos.clearCart();
         stats.reset();
+        movimientos.reset();
         mostrarVista('pos');
         inventory.loadProducts();
     },
     onSignedOut: () => {
         pos.clearCart();
         stats.reset();
+        movimientos.reset();
         inventory.clear();
     },
     onMfaChanged: actualizarCabecera

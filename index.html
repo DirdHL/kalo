@@ -28,6 +28,7 @@
         <symbol id="icon-store" viewBox="0 0 24 24"><path d="M3 10h18l-2-6H5l-2 6Z"/><path d="M4 10v10h16V10M9 20v-6h6v6M3 10a3 3 0 0 0 6 0 3 3 0 0 0 6 0 3 3 0 0 0 6 0"/></symbol>
         <symbol id="icon-refresh" viewBox="0 0 24 24"><path d="M20 11a8 8 0 1 0-2.3 5.7M20 4v7h-7"/></symbol>
         <symbol id="icon-download" viewBox="0 0 24 24"><path d="M12 4v11m-5-5 5 5 5-5M4 20h16"/></symbol>
+        <symbol id="icon-clipboard" viewBox="0 0 24 24"><path d="M9 3h6v3H9zM8 4.5H5V21h14V4.5h-3M8 11h8M8 15h5"/></symbol>
     </svg>
     <main class="container">
 
@@ -158,6 +159,7 @@
                     <button type="button" id="navPosBtn" class="nav-btn active" data-view="pos"><svg class="icon" aria-hidden="true"><use href="#icon-cart"></use></svg> Vender</button>
                     <button type="button" id="navHistoryBtn" class="nav-btn" data-view="historial"><svg class="icon" aria-hidden="true"><use href="#icon-history"></use></svg> Historial</button>
                     <button type="button" id="navInvBtn" class="nav-btn" data-view="inventario"><svg class="icon" aria-hidden="true"><use href="#icon-box"></use></svg> Inventario</button>
+                    <button type="button" id="navMovBtn" class="nav-btn hidden" data-view="movimientos"><svg class="icon" aria-hidden="true"><use href="#icon-clipboard"></use></svg> Compras y mermas</button>
                     <button type="button" id="navStatsBtn" class="nav-btn hidden" data-view="estadisticas"><svg class="icon" aria-hidden="true"><use href="#icon-chart"></use></svg> Estadísticas</button>
                     <button type="button" id="navAlertsBtn" class="nav-btn" data-view="alertas"><svg class="icon" aria-hidden="true"><use href="#icon-bell"></use></svg> Alertas <span id="alertsBadge" style="display:none">0</span></button>
                 </nav>
@@ -197,11 +199,25 @@
                     </div>
                     <div class="cart-items" id="cartItems"></div>
                     <div class="cart-controls">
-                        <!-- El único descuento: la PNP (policía) no paga nada (100%). -->
-                        <button type="button" id="pnpBtn" class="pnp-btn" aria-pressed="false">
-                            <span class="pnp-btn-title">PNP</span>
-                            <span class="pnp-btn-detail" id="pnpDetail">100% de descuento</span>
-                        </button>
+                        <div class="ticket-modes">
+                            <!-- El único descuento: la PNP (policía) no paga nada (100%). -->
+                            <button type="button" id="pnpBtn" class="pnp-btn" aria-pressed="false">
+                                <span class="pnp-btn-title">PNP</span>
+                                <span class="pnp-btn-detail" id="pnpDetail">100% de descuento</span>
+                            </button>
+                            <!-- Merma (solo el admin): descuenta del stock lo que no se vende. No es una venta. -->
+                            <button type="button" id="mermaBtn" class="merma-btn hidden" aria-pressed="false">
+                                <span class="merma-btn-title">Merma</span>
+                                <span class="merma-btn-detail" id="mermaDetail">Vencidos, cafetera: solo stock</span>
+                            </button>
+                        </div>
+                        <div id="mermaField" class="merma-field hidden">
+                            <label class="control-label" for="mermaMotivo">Motivo de la merma</label>
+                            <!-- Las opciones salen de MOTIVOS_MERMA (utils.js). -->
+                            <select id="mermaMotivo" class="styled-input"></select>
+                            <input type="text" id="mermaNota" class="styled-input" maxlength="200" placeholder="Detalle (opcional)" aria-label="Detalle de la merma" autocomplete="off">
+                            <p class="merma-help">No es una venta: no entra a la caja. Solo baja el stock y queda en "Compras y mermas".</p>
+                        </div>
                         <div class="payment-field" id="paymentField">
                             <label class="control-label" for="paymentMethod">Método de pago</label>
                             <select id="paymentMethod" class="styled-input">
@@ -219,9 +235,14 @@
                             </label>
                             <p class="split-help">Escribe uno y el otro se completa solo.</p>
                         </div>
+                        <!-- Código de la operación de Yape / Plin, para compararlo después con el celular. -->
+                        <div id="yapeCodeField" class="yape-code-field hidden">
+                            <label class="control-label" for="yapeCode">Código de Yape / Plin</label>
+                            <input type="text" id="yapeCode" class="styled-input" inputmode="numeric" maxlength="30" placeholder="Código de la operación" autocomplete="off">
+                        </div>
                     </div>
                     <div class="cart-footer">
-                        <div class="cart-total"><span>Total a pagar</span><span id="cartTotalValue" aria-live="polite">S/ 0.00</span></div>
+                        <div class="cart-total"><span id="cartTotalLabel">Total a pagar</span><span id="cartTotalValue" aria-live="polite">S/ 0.00</span></div>
                         <button type="button" id="cobrarBtn" class="primary-btn">Cobrar <svg class="icon" aria-hidden="true"><use href="#icon-arrow"></use></svg></button>
                         <a href="#posSearch" class="back-to-products">↑ Volver a productos</a>
                     </div>
@@ -271,6 +292,61 @@
                         <button type="button" id="prevPageBtn" class="secondary-btn">Anterior</button>
                         <button type="button" id="nextPageBtn" class="secondary-btn">Siguiente</button>
                     </div>
+                </div>
+            </div>
+
+            <!-- Compras y mermas (solo administradores): lo que entró al stock y lo que salió sin venderse -->
+            <div class="glass-card hidden view-panel" id="movimientosView">
+                <div class="dashboard-header">
+                    <div>
+                        <h1>Compras y mermas 📋</h1>
+                        <p class="muted">Lo que entró al stock y lo que salió sin venderse, con quién lo registró.</p>
+                    </div>
+                    <div class="header-tools">
+                        <input type="search" id="movSearch" class="pos-search" placeholder="🔍 Buscar producto..." aria-label="Buscar un producto en compras y mermas">
+                        <button type="button" id="exportMovBtn" class="secondary-btn export-btn" title="Excel con las compras y mermas del mes elegido"><svg class="icon" aria-hidden="true"><use href="#icon-download"></use></svg><span class="export-label">Descargar Excel</span></button>
+                        <button type="button" id="refreshMovBtn" class="secondary-btn refresh-btn"><svg class="icon" aria-hidden="true"><use href="#icon-refresh"></use></svg> Actualizar</button>
+                    </div>
+                </div>
+
+                <div class="period-bar">
+                    <h2 id="movMonthLabel" class="period-title">Este mes</h2>
+                    <div class="period-controls" role="group" aria-label="Cambiar de mes">
+                        <button type="button" id="movPrevMonthBtn" class="secondary-btn">◀ Mes anterior</button>
+                        <input type="month" id="movMonth" class="styled-input" aria-label="Elegir mes">
+                        <button type="button" id="movNextMonthBtn" class="secondary-btn">Mes siguiente ▶</button>
+                        <button type="button" id="movThisMonthBtn" class="secondary-btn">Este mes</button>
+                    </div>
+                </div>
+
+                <div class="cash-grid mov-summary" id="movResumen"></div>
+
+                <div class="category-filters mov-filters" id="movTipoFilters" role="group" aria-label="Mostrar">
+                    <button type="button" class="inv-filter-btn active" data-tipo="todos">Todo</button>
+                    <button type="button" class="inv-filter-btn" data-tipo="compra">Compras</button>
+                    <button type="button" class="inv-filter-btn" data-tipo="merma">Mermas</button>
+                    <button type="button" class="inv-filter-btn" data-tipo="ajuste">Cambios a mano</button>
+                </div>
+
+                <div class="table-container">
+                    <table class="data-table mov-table">
+                        <thead>
+                            <tr>
+                                <th>Fecha</th>
+                                <th>Tipo</th>
+                                <th>Producto</th>
+                                <th>Cantidad</th>
+                                <th>Stock</th>
+                                <th>Valor (compra)</th>
+                                <th>Motivo / nota</th>
+                                <th>Registró</th>
+                                <th>Anular</th>
+                            </tr>
+                        </thead>
+                        <tbody id="movList">
+                            <tr><td colspan="9" class="table-message">Cargando…</td></tr>
+                        </tbody>
+                    </table>
                 </div>
             </div>
 

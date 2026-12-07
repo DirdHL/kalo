@@ -24,7 +24,7 @@ const combos = new Map([['9', [{ producto_id: '1', cantidad: 2 }, { producto_id:
 // Con venta_items (costo de cada producto) salvo la venta 1, antigua, que solo tiene detalles.
 const item = (producto_id, nombre, cantidad, precio_unitario, costo_unitario) => ({ producto_id, nombre, cantidad, precio_unitario, costo_unitario });
 const ventas = [
-    { id: 2, fecha: enHora(11, 5), total: 5, descuento: 0, costo_total: 2.7, efectivo: 2, yape: 3, metodo_pago: 'Ambos', creado_por_email: 'lasbrisas_kalo@gmail.com',
+    { id: 2, fecha: enHora(11, 5), total: 5, descuento: 0, costo_total: 2.7, efectivo: 2, yape: 3, metodo_pago: 'Ambos', codigo_yape: '00418', creado_por_email: 'lasbrisas_kalo@gmail.com',
         detalles: [{ id: 1, nombre: 'Agua_Cielo', qty: 1, precio_venta: 2 }, { id: 2, nombre: 'Galleta', qty: 3, precio_venta: 1 }],
         venta_items: [item(1, 'Agua_Cielo', 1, 2, 1.2), item(2, 'Galleta', 3, 1, 0.5)] },
     { id: 1, fecha: enHora(9, 30), total: 4, descuento: 0, costo_total: 2.4, efectivo: 4, yape: 0, metodo_pago: 'Efectivo', creado_por_email: 'lasbrisas_kalo@gmail.com',
@@ -62,6 +62,8 @@ test('cada venta en orden de hora, con PNP, reembolso y motivo', () => {
     const m = modelo();
     assert.deepEqual(plain(m.ventas.map(v => v.hora.replace(/\s/g, ' '))), ['09:30 a. m.', '11:05 a. m.', '12:00 p. m.', '01:00 p. m.']);
     assert.equal(m.ventas[1].metodo, 'Efectivo + Yape / Plin');
+    assert.equal(m.ventas[1].codigoYape, '00418', 'el código de Yape / Plin, como texto');
+    assert.deepEqual(plain(m.ventas.map(v => v.codigoYape)), ['', '00418', '', '']);
     assert.equal(m.ventas[1].productos, '1x Agua Cielo, 3x Galleta');
     assert.equal(m.ventas[2].estado, 'Reembolsada');
     assert.equal(m.ventas[2].motivo, 'Cobro <b>doble</b>');
@@ -101,7 +103,7 @@ test('PDF: cierre, productos con stock, cada venta y pie con páginas', () => {
     const texto = textoPdf(doc);
     for (const frase of ['Productos vendidos', 'Detalle de cada venta', 'Total cobrado', 'S/ 9.00', 'Ganancia', 'S/ 0.90', 'S/ 4.80',
         'S/ 10.30', 'S/ -3.00', 'Agua Cielo', 'Combo Lonchera',
-        'doble</b>', 'PNP', 'Página 1 de 1', 'zzenisx1234']) {
+        'doble</b>', 'PNP', 'Página 1 de 1', 'zzenisx1234', 'Cód. 00418']) {
         assert.ok(texto.includes(frase), frase);
     }
     assert.equal(/[  ]/.test(texto.replace(/[^\x20-\xff]/g, '')), false, 'sin espacios raros en la hora');
@@ -125,8 +127,10 @@ test('Excel: hoja de resumen con productos y stock, y hoja con cada venta', asyn
     assert.deepEqual([1, 2, 3, 4].map(c => resumen.getCell(17, c).value), ['Total', 8, 16, 10.3]);
     assert.match(cada.getCell('D5').numFmt, /"—"/, 'un monto en 0 se ve como raya');
     assert.equal(cada.getCell('C5').value, '2x Agua Cielo');
-    assert.equal(cada.getCell('J7').value, 'Reembolsada: Cobro <b>doble</b>');
-    assert.deepEqual(['H5', 'H7', 'H8'].map(c => cada.getCell(c).value), [1.6, '—', -3]);
+    assert.equal(cada.getCell('E4').value, 'Código Yape / Plin', 'al lado del monto de Yape');
+    assert.deepEqual(['E5', 'E6'].map(c => cada.getCell(c).value), ['—', '00418'], 'texto: conserva los ceros de adelante');
+    assert.equal(cada.getCell('K7').value, 'Reembolsada: Cobro <b>doble</b>');
+    assert.deepEqual(['I5', 'I7', 'I8'].map(c => cada.getCell(c).value), [1.6, '—', -3]);
     assert.equal(cada.getCell('B8').value, 'PNP');
     assert.ok(cada.autoFilter);
 });

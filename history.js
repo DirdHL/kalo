@@ -1,15 +1,16 @@
 import { supabase } from "./supabase.js";
 import { state } from "./state.js";
 import { customAlert, customConfirm, customPrompt, showToast } from "./ui.js";
-import { escapeHtml, formatMoney, roundMoney, describeError, fetchAll, resumirVentas, montosDeVenta, esVentaPNP, puedeReembolsar, resumenProductos, nombreCorto, dayRange, toDateInputValue, parseLocalDate, descargarArchivo } from "./utils.js";
+import { escapeHtml, formatMoney, roundMoney, describeError, fetchAll, resumirVentas, montosDeVenta, esVentaPNP, puedeReembolsar, resumenProductos, nombreCorto, dayRange, toDateInputValue, parseLocalDate, descargarArchivo, funcionFaltante } from "./utils.js";
 import { calcularReporteDia, construirExcelDia, construirPdfDia, nombreArchivoDia, nombrePdfDia } from "./reporte-dia.js";
 
 // Una sola consulta por día: la tabla y el cierre de caja salen de las mismas ventas.
 const COLUMNAS_TABLA = 10;
 const NOMBRE_METODO = { Efectivo: 'Efectivo', Yape: 'Yape / Plin', Ambos: 'Efectivo + Yape / Plin' };
 // El reporte del día (solo admin) necesita además el costo de cada venta y de cada producto.
-const COLUMNAS_REPORTE_DIA = 'id, fecha, local, total, descuento, costo_total, efectivo, yape, metodo_pago, estado, detalles, creado_por_email, motivo_reembolso, venta_items(producto_id, nombre, cantidad, precio_unitario, costo_unitario)';
-const COLUMNAS_HISTORIAL = 'id, fecha, local, total, descuento, efectivo, yape, metodo_pago, estado, detalles, creado_por_email, reembolsado_por_email, reembolsado_en, motivo_reembolso';
+const COLUMNAS_REPORTE_DIA = 'id, fecha, local, total, descuento, costo_total, efectivo, yape, metodo_pago, estado, detalles, creado_por_email, motivo_reembolso, codigo_yape, venta_items(producto_id, nombre, cantidad, precio_unitario, costo_unitario)';
+// Las mismas columnas que devuelve ventas_del_dia (09_yape_compras_mermas.sql).
+const COLUMNAS_HISTORIAL = 'id, fecha, local, total, descuento, efectivo, yape, metodo_pago, estado, detalles, creado_por_email, reembolsado_por_email, reembolsado_en, motivo_reembolso, codigo_yape';
 
 const cargarExcel = () => import('exceljs');
 
@@ -38,8 +39,6 @@ export function setupHistory({ onStockChanged, loadExcel = cargarExcel, descarga
     // su local se las da la función ventas_del_dia (06 en Supabase). Si esa función todavía
     // no está, ve solo el cierre de ese día (cierre_de_caja). El admin lee cualquier día.
     const esVendedora = () => !state.perfil?.esAdmin;
-    const funcionFaltante = error => String(error?.code || '') === 'PGRST202'
-        || /Could not find the function/i.test(String(error?.message || ''));
 
     function diaElegido() {
         const hoy = toDateInputValue();
@@ -141,13 +140,17 @@ export function setupHistory({ onStockChanged, loadExcel = cargarExcel, descarga
             const metodo = esVentaPNP(venta)
                 ? '<span class="pnp-pill">PNP</span>'
                 : escapeHtml(NOMBRE_METODO[venta.metodo_pago] || venta.metodo_pago || 'Efectivo');
+            // Debajo del monto de Yape / Plin, el código de la operación (para compararlo con el celular).
+            const celdaYape = yape > 0 && venta.codigo_yape
+                ? `<td class="money-cell yape-cell${tachado}"><strong>${escapeHtml(formatMoney(yape))}</strong> <small class="yape-code">Cód. ${escapeHtml(venta.codigo_yape)}</small></td>`
+                : monto(yape, 'yape-cell', tachado);
             const row = document.createElement('tr');
             if (reembolsada) row.className = 'is-refunded-row';
             row.innerHTML = `
                 <td class="date-cell"><strong>${escapeHtml(fecha.toLocaleTimeString('es-PE', { hour: '2-digit', minute: '2-digit' }))}</strong></td>
                 <td class="method-cell">${metodo}</td>
                 <td class="products-cell">${escapeHtml(productos)}</td>
-                ${monto(yape, 'yape-cell', tachado)}
+                ${celdaYape}
                 ${monto(efectivo, 'cash-cell', tachado)}
                 <td class="money-cell total-cell${tachado}"><strong>${escapeHtml(formatMoney(venta.total))}</strong></td>
                 ${monto(Number(venta.descuento) || 0, 'discount-cell', tachado)}

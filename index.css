@@ -124,12 +124,30 @@ h2 { font-size: 20px; }
 .cart-controls { min-height: 0; max-height: 44vh; overflow-y: auto; padding: 12px 16px; border-top: 1px solid var(--card-border); scrollbar-width: auto; }
 .control-label { display: block; margin-bottom: 7px; color: var(--text-secondary); font-size: 14px; font-weight: 600; }
 /* Botón PNP (policía): el único descuento, 100% del ticket. */
-.pnp-btn { display: inline-flex; align-items: center; gap: 8px; width: auto; min-height: 34px; margin-bottom: 10px; padding: 4px 11px; border: 1px solid #d9a400; border-radius: 7px; background: #ffe27a; color: #2e2400; text-align: left; }
+.ticket-modes { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 10px; }
+.pnp-btn { display: inline-flex; align-items: center; gap: 8px; width: auto; min-height: 34px; padding: 4px 11px; border: 1px solid #d9a400; border-radius: 7px; background: #ffe27a; color: #2e2400; text-align: left; }
 .pnp-btn:hover { background: #ffd84d; }
 .pnp-btn-title { font-size: 14px; font-weight: 800; letter-spacing: .05em; }
 .pnp-btn-detail { font-size: 13px; font-weight: 500; }
 .pnp-btn.is-active { border-color: #2e2400; background: #f5b800; box-shadow: inset 0 0 0 1px #2e2400; }
 .pnp-btn.is-active .pnp-btn-title::before { content: "✓ "; }
+/* Merma (solo admin): como la PNP, pero solo baja el stock. Rojo = sale sin venderse. */
+.merma-btn { display: inline-flex; align-items: center; gap: 8px; width: auto; min-height: 34px; padding: 4px 11px; border: 1px solid #d99a94; border-radius: 7px; background: #fde4e1; color: #6e1a12; text-align: left; }
+.merma-btn:hover { background: #fbd3ce; }
+.merma-btn-title { font-size: 14px; font-weight: 800; letter-spacing: .05em; }
+.merma-btn-detail { font-size: 13px; font-weight: 500; }
+.merma-btn.is-active { border-color: #8f1d14; background: #b42318; color: #fff; box-shadow: inset 0 0 0 1px #8f1d14; }
+.merma-btn.is-active .merma-btn-title::before { content: "✓ "; }
+.merma-field { display: grid; gap: 8px; margin-bottom: 10px; padding: 10px; border: 1px solid #f2c8c4; border-radius: 8px; background: #fff1ef; }
+.merma-field .control-label { margin-bottom: 0; color: #6e1a12; }
+.merma-field select { min-height: 44px; background: var(--card-bg); font-weight: 500; }
+.merma-help { margin: 0; color: #6e1a12; font-size: 13px; }
+#cobrarBtn.is-merma { background: #b42318; color: #fff; }
+#cobrarBtn.is-merma:hover { background: #8f1d14; }
+/* Código de la operación de Yape / Plin (morado, como la columna Yape del historial). */
+.yape-code-field { margin-top: 10px; padding: 10px; border: 1px solid #c9a6dc; border-radius: 8px; background: #f4ebf8; }
+.yape-code-field .control-label { color: #5b2277; }
+.yape-code-field .styled-input { min-height: 44px; background: var(--card-bg); font-size: 18px; font-weight: 600; letter-spacing: .06em; font-variant-numeric: tabular-nums; }
 .payment-field select { min-height: 44px; padding: 8px 10px; font-size: 16px; font-weight: 500; background: var(--card-bg); }
 .split-payment { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 10px; padding: 10px; background: #e0e8d8; border: 1px solid #a5bcab; border-radius: 8px; }
 .split-payment label { display: block; min-width: 0; color: var(--text-secondary); font-size: 14px; }
@@ -137,7 +155,7 @@ h2 { font-size: 20px; }
 .split-payment .split-help { grid-column: 1 / -1; margin: 0; color: var(--text-secondary); font-size: 13px; }
 .cart-footer { padding: 14px 16px 16px; border-top: 1px solid #233e3a; background: #233e3a; color: #fff6e8; border-radius: 0 0 16px 16px; }
 .cart-total { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 11px; font-size: 16px; font-weight: 500; }
-#cartTotalValue { font-size: 32px; font-weight: 750; letter-spacing: -.04em; font-variant-numeric: tabular-nums; }
+#cartTotalValue { font-size: 32px; font-weight: 750; letter-spacing: -.04em; font-variant-numeric: tabular-nums; white-space: nowrap; }
 #cobrarBtn { display: flex; align-items: center; justify-content: center; gap: 9px; min-height: 50px; padding: 10px; background: #f2b65f; color: #182c29; font-size: 20px; font-weight: 750; }
 #cobrarBtn:hover { background: #ffc678; }
 
@@ -156,7 +174,7 @@ h2 { font-size: 20px; }
 .dashboard-header > div:last-child { max-width: 100%; flex-wrap: wrap; }
 .dashboard-header .pos-search { width: min(100%, 250px) !important; min-width: 120px; flex: 1 1 180px; }
 .dashboard-header .primary-btn { white-space: nowrap; }
-#dashboardCard, #statsView, #historyView, #alertsView { flex: 1; min-height: 0; overflow: auto !important; }
+#dashboardCard, #statsView, #historyView, #alertsView, #movimientosView { flex: 1; min-height: 0; overflow: auto !important; }
 #dashboardCard > .category-filters { margin-bottom: 10px; }
 /* Las tablas de Inventario, Estadísticas e Historial muestran todas sus filas: baja la vista entera
    en vez de encogerse a un cuadro chico con scroll propio. */
@@ -295,7 +313,7 @@ body:has(.modal-overlay:not(.hidden)) { overflow: hidden; }
     .cart-item-title { font-size: 16px; }
     .cart-item-price { font-size: 14px; }
     .glass-card:not(.top-nav):not(.login-card) { padding: 15px; }
-    #dashboardCard, #statsView, #historyView, #alertsView { min-height: 380px; }
+    #dashboardCard, #statsView, #historyView, #alertsView, #movimientosView { min-height: 380px; }
     .dashboard-header { gap: 12px !important; }
     .dashboard-header > div:last-child { width: 100%; gap: 8px !important; }
     .dashboard-header h1 { font-size: 21px; }
@@ -444,6 +462,7 @@ body:has(.modal-overlay:not(.hidden)) { overflow: hidden; }
 .history-table th.cash-col { background: #d3ebdf; color: #0f5c43; }
 .history-table th.total-col { background: #d8e5f5; color: #173f75; }
 .history-table .yape-cell { color: #742f96; }
+.history-table .yape-code { display: block; margin-top: 2px; color: #5b2277; font-size: 13px; font-weight: 600; letter-spacing: .03em; }
 .history-table .cash-cell { color: #147556; }
 .history-table .total-cell { color: #1f4f8f; }
 .history-table .money-cell.is-empty { text-align: center; }
@@ -457,7 +476,30 @@ body:has(.modal-overlay:not(.hidden)) { overflow: hidden; }
 .date-cell { white-space: nowrap; }
 .date-cell small { display: block; color: var(--text-secondary); font-size: 13px; }
 .nowrap { white-space: nowrap; }
-.btn-refund, .depurar-btn { width: auto; min-height: 36px; padding: 4px 10px; font-size: 14px; background: #fff1ef; border-color: #f2c8c4; color: #b42318; }
+.btn-refund, .depurar-btn, .btn-anular { width: auto; min-height: 36px; padding: 4px 10px; font-size: 14px; background: #fff1ef; border-color: #f2c8c4; color: #b42318; }
+/* Compras y mermas: verde lo que entra, rojo lo que sale, ámbar los cambios a mano. */
+.mov-summary { margin-bottom: 14px; }
+.cash-card.is-compra { border-top: 4px solid #147556; }
+.cash-card.is-compra .cash-card-value { color: #147556; }
+.cash-card.is-merma { border-top: 4px solid #b42318; }
+.cash-card.is-merma .cash-card-value { color: #b42318; }
+.cash-card.is-consumo { border-top: 4px solid #1f4f8f; }
+.cash-card.is-consumo .cash-card-value { color: #1f4f8f; }
+.cash-card.is-ajuste { border-top: 4px solid #b57517; }
+.cash-card.is-ajuste .cash-card-value { color: #8a5a12; }
+.mov-filters { margin-bottom: 10px; }
+.mov-table { min-width: 960px; }
+.mov-table td { vertical-align: top; }
+.mov-table .date-cell small { display: block; color: var(--text-secondary); font-size: 13px; }
+.mov-table .mov-product { font-weight: 600; }
+.mov-table .mov-detail { min-width: 160px; color: var(--text-secondary); font-size: 14px; }
+.mov-pill { display: inline-block; padding: 3px 9px; border-radius: 5px; font-size: 13px; font-weight: 700; white-space: nowrap; }
+.mov-pill.is-compra { background: #e6f4ef; color: #0f5c43; }
+.mov-pill.is-merma { background: #fde4e1; color: #8f1d14; }
+.mov-pill.is-ajuste { background: #fff1d6; color: #7a4d0b; }
+.mov-qty { font-size: 17px; font-variant-numeric: tabular-nums; }
+.mov-qty.is-plus { color: #147556; }
+.mov-qty.is-minus { color: #b42318; }
 .table-message { text-align: center; color: var(--text-secondary); }
 .table-message.is-error { color: #b42318; }
 .inventory-thumb { display: block; width: 48px; height: 48px; border-radius: 8px; object-fit: contain; background: var(--card-bg); }

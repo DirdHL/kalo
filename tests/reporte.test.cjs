@@ -18,7 +18,7 @@ const item = (producto_id, nombre, cantidad, precio_unitario, costo_unitario, co
 const ventas = [
     { id: 101, fecha: '2026-10-05T15:00:00Z', local: 'LAS BRISAS', subtotal: 10, descuento: 0, total: 10, costo_total: 4.6, metodo_pago: 'Efectivo', efectivo: 10, yape: 0, estado: null, creado_por_email: 'lasbrisas_kalo@gmail.com',
         venta_items: [item(1, 'Agua Cielo', 2, 2.5, 1.2), item(9, 'Combo Lonchera', 1, 5, 2.2, [{ producto_id: '1', cantidad: 2 }])] },
-    { id: 102, fecha: '2026-10-05T23:30:00Z', local: 'LAS BRISAS', subtotal: 2.5, descuento: 0.5, total: 2, costo_total: 1.6, metodo_pago: 'Yape', efectivo: 0, yape: 2, estado: null, creado_por_email: 'caja1@kalo.pe',
+    { id: 102, fecha: '2026-10-05T23:30:00Z', local: 'LAS BRISAS', subtotal: 2.5, descuento: 0.5, total: 2, costo_total: 1.6, metodo_pago: 'Yape', efectivo: 0, yape: 2, codigo_yape: '00123', estado: null, creado_por_email: 'caja1@kalo.pe',
         venta_items: [item(2, 'Galleta', 2, 0.5, 0.8), item(3, 'Chicle', 3, 0.5, 0)] },
     { id: 103, fecha: '2026-10-12T16:00:00Z', local: 'LAS BRISAS', subtotal: 5, descuento: 0, total: 5, costo_total: 2.4, metodo_pago: 'Efectivo', efectivo: 5, yape: 0, estado: 'reembolsada', creado_por_email: 'lasbrisas_kalo@gmail.com',
         reembolsado_por_email: 'zzenisx1234@gmail.com', reembolsado_en: '2026-10-12T16:05:00Z', motivo_reembolso: 'Cobro duplicado', venta_items: [item(1, 'Agua Cielo', 2, 2.5, 1.2)] },
@@ -113,7 +113,7 @@ test('pérdidas: bajo costo, vencido, por vencer y stock bajo', () => {
 test('el Excel tiene las hojas, cifras, formatos y enlaces esperados (y se puede volver a abrir)', async () => {
     const m = modelo();
     const wb = await releer(reporte.construirExcel(ExcelJS, m, { serie: PNG, top: PNG }));
-    assert.deepEqual(wb.worksheets.map(ws => ws.name), ['Resumen', 'Por día', 'Productos', 'Categorías', 'Vendedoras', 'Pérdidas y alertas', 'Ventas', 'Reembolsos', 'Inventario']);
+    assert.deepEqual(wb.worksheets.map(ws => ws.name), ['Resumen', 'Por día', 'Productos', 'Categorías', 'Vendedoras', 'Pérdidas y alertas', 'Ventas', 'Reembolsos', 'Compras y mermas', 'Inventario']);
     const resumen = wb.getWorksheet('Resumen');
     assert.equal(resumen.getCell('A1').value, 'KALO · Reporte de ventas');
     assert.equal(resumen.getCell('A2').value, 'Octubre 2026 · Las Brisas');
@@ -144,7 +144,10 @@ test('el Excel tiene las hojas, cifras, formatos y enlaces esperados (y se puede
     const v102 = buscarFila(ventasWs, 1, 102);
     assert.deepEqual([v102.getCell(10).value, v102.getCell(11).value], [0, 2]);
     assert.deepEqual([total.getCell(10).value, total.getCell(11).value], [12.5, 2], 'total de efectivo y de Yape / Plin');
-    assert.equal(buscarFila(ventasWs, 1, 103).getCell(14).value, 'Reembolsada');
+    assert.equal(encabezadoVentas.getCell(12).value, 'Código Yape / Plin', 'al lado del monto de Yape / Plin');
+    assert.equal(v102.getCell(12).value, '00123', 'texto: el Excel no le quita los ceros');
+    assert.equal(v101.getCell(12).value, null, 'en efectivo no hay código');
+    assert.equal(buscarFila(ventasWs, 1, 103).getCell(15).value, 'Reembolsada');
 
     const perdidas = wb.getWorksheet('Pérdidas y alertas');
     assert.equal(buscarFila(perdidas, 1, 'Mercadería vencida que sigue en stock (a precio de compra)').getCell(4).value, 3.6);
@@ -174,4 +177,75 @@ test('las fechas de Excel conservan la hora local de Perú', () => {
     const d = reporte.fechaExcel(new Date('2026-10-05T23:30:00Z'));
     assert.equal(d.toISOString(), '2026-10-05T18:30:00.000Z');
     assert.equal(reporte.fechaExcel('no es fecha'), null);
+});
+
+// --- Compras y mermas (09) ---
+const ADMIN = 'zzenisx1234@gmail.com';
+const mov = (id, dia, overrides) => ({ id, fecha: `2026-10-${dia}T14:00:00Z`, local: 'LAS BRISAS', producto_id: 1, producto_nombre: 'Agua_Cielo',
+    costo_unitario: 1.2, motivo: null, nota: null, creado_por_email: ADMIN, anulado_en: null, ...overrides });
+const movimientos = [
+    mov(1, '03', { tipo: 'compra', cantidad: 24, stock_antes: 2, stock_despues: 26, nota: 'Factura F001-23' }),
+    mov(2, '04', { tipo: 'compra', cantidad: 20, stock_antes: 0, stock_despues: 20, producto_id: 2, producto_nombre: 'Galleta', costo_unitario: 0.8,
+        anulado_en: '2026-10-04T15:00:00Z', anulado_por_email: ADMIN, motivo_anulacion: 'Eran 2' }),
+    mov(3, '06', { tipo: 'merma', cantidad: -3, stock_antes: 26, stock_despues: 23, motivo: 'Vencido' }),
+    mov(4, '07', { tipo: 'merma', cantidad: -5, stock_antes: 23, stock_despues: 18, motivo: 'Agua para la cafetera' }),
+    mov(5, '08', { tipo: 'ajuste', cantidad: -2, stock_antes: 18, stock_despues: 16, nota: 'Cambio a mano del stock total' })
+];
+
+test('compras y mermas: las mermas suman a las pérdidas; el agua de la cafetera va aparte; lo anulado no suma', () => {
+    const m = modelo({ movimientos });
+    const r = m.resumenMovimientos;
+    assert.deepEqual([r.compras, r.unidadesCompradas, r.valorCompras], [1, 24, 28.8], 'la compra anulada no cuenta');
+    assert.deepEqual([r.mermas, r.unidadesMerma, r.valorPerdidas, r.valorConsumo, r.ajustes, r.anulados], [2, 8, 3.6, 6, 1, 1]);
+    const p = m.perdidas;
+    assert.deepEqual([p.totalMermas, p.totalConsumo], [3.6, 6]);
+    assert.equal(p.totalReales, 7.8, 'bajo costo 0.60 + lotes vencidos 3.60 + mermas 3.60');
+    assert.ok(m.destacados.some(d => /Compras registradas: 24 unidades, S\/ 28\.80/.test(d)));
+    assert.deepEqual(plain(m.movimientos.map(x => [x.tipo, x.producto, x.cantidad, x.valor, x.estado])), [
+        ['Compra', 'Agua Cielo', 24, 28.8, 'Vigente'],
+        ['Compra', 'Galleta', 20, 16, 'Anulado por zzenisx1234: Eran 2'],
+        ['Merma', 'Agua Cielo', -3, 3.6, 'Vigente'],
+        ['Merma', 'Agua Cielo', -5, 6, 'Vigente'],
+        ['Cambio a mano', 'Agua Cielo', -2, 2.4, 'Vigente']
+    ]);
+    const sin = modelo();
+    assert.equal(sin.perdidas.totalReales, 4.2, 'sin movimientos, igual que antes');
+});
+
+test('el Excel del mes trae la hoja "Compras y mermas" y las mermas en "Pérdidas y alertas"', async () => {
+    const wb = await releer(reporte.construirExcel(ExcelJS, modelo({ movimientos })));
+    const ws = wb.getWorksheet('Compras y mermas');
+    assert.equal(ws.getCell('A1').value, 'Compras y mermas');
+    const resumenCompras = buscarFila(ws, 1, 'Compras (mercadería que entró)');
+    assert.deepEqual([2, 3, 4].map(c => resumenCompras.getCell(c).value), [1, 24, 28.8]);
+    assert.deepEqual([2, 3, 4].map(c => buscarFila(ws, 1, 'Mermas: agua para la cafetera (consumo del local)').getCell(c).value), [1, 5, 6]);
+    const compra = buscarFila(ws, 10, 'Factura F001-23');
+    assert.deepEqual([3, 4, 5, 6, 7, 9, 11, 12].map(c => compra.getCell(c).value), ['Compra', 'Agua Cielo', 24, 2, 26, 28.8, 'zzenisx1234', 'Vigente']);
+    assert.equal(compra.getCell(1).value.getTime(), Date.UTC(2026, 9, 3, 9, 0), 'fecha y hora de Perú');
+    const anulada = buscarFila(ws, 12, 'Anulado por zzenisx1234: Eran 2');
+    assert.equal(anulada.getCell(4).value, 'Galleta');
+    assert.equal(anulada.getCell(4).font.italic, true, 'lo anulado se ve en gris');
+    assert.equal(buscarFila(ws, 10, 'Vencido').getCell(5).value, -3);
+    assert.ok(ws.autoFilter);
+
+    const perdidas = wb.getWorksheet('Pérdidas y alertas');
+    assert.equal(buscarFila(perdidas, 1, 'Mermas registradas: vencidos, dañados u otros (a precio de compra)').getCell(4).value, 3.6);
+    assert.equal(buscarFila(perdidas, 1, 'Consumo del local: agua para la cafetera (a precio de compra)').getCell(2).value, 'Consumo');
+    assert.deepEqual([2, 3, 4].map(c => buscarFila(perdidas, 1, 'Vencido').getCell(c).value), ['Pérdida real', 3, 3.6]);
+    let enlace = null;
+    wb.getWorksheet('Resumen').eachRow(row => row.eachCell(cell => { if (cell.value?.hyperlink === "#'Compras y mermas'!A1") enlace = cell; }));
+    assert.ok(enlace, 'el índice enlaza a la hoja nueva');
+});
+
+test('si no se pudieron leer las compras y mermas (falta 09), el Excel sale igual y lo dice', async () => {
+    const m = modelo({ movimientos: null });
+    assert.equal(m.conMovimientos, false);
+    const wb = await releer(reporte.construirExcel(ExcelJS, m));
+    let aviso = false;
+    wb.getWorksheet('Compras y mermas').eachRow(row => { if (/No se pudieron leer las compras y mermas \(falta la actualización 09/.test(String(row.getCell(1).value))) aviso = true; });
+    assert.ok(aviso);
+    const vacio = await releer(reporte.construirExcel(ExcelJS, modelo()));
+    let sinDatos = false;
+    vacio.getWorksheet('Compras y mermas').eachRow(row => { if (row.getCell(1).value === 'No hubo compras ni mermas registradas en este periodo.') sinDatos = true; });
+    assert.ok(sinDatos);
 });

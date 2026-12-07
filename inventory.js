@@ -4,7 +4,7 @@ import { AVAILABLE_IMAGES, resolveImage, CATEGORIA_COMBOS, PREFIJO_NUBE, urlImag
 import { listarImagenesNube, subirImagenNube, borrarImagenNube, nombreArchivoImagen } from "./imagenes.js";
 import { customAlert, customConfirm, customPrompt, showToast } from "./ui.js";
 import { listaCategorias, mismaCategoria, categoriaVigente, htmlFiltrosCategoria, normalizarCategoria, esCategoriaBase, MAX_LARGO_CATEGORIA, CATEGORIA_POR_DEFECTO } from "./categorias.js";
-import { escapeHtml, formatMoney, describeError, fetchAll, estadoVencimiento, parseLocalDate, descargarArchivo } from "./utils.js";
+import { escapeHtml, formatMoney, describeError, fetchAll, estadoVencimiento, parseLocalDate, descargarArchivo, funcionFaltante } from "./utils.js";
 import { filasInventario, construirExcelInventario, nombreArchivoInventario } from "./inventario-excel.js";
 
 // ExcelJS es pesado: se carga solo al descargar.
@@ -357,24 +357,16 @@ export function setupInventory({ onProductsLoaded, loadExcel = cargarExcel, desc
         return String(texto ?? '').trim() !== '' && Number.isSafeInteger(valor) && valor > 0 && valor <= MAX_LLEGADA ? valor : null;
     };
 
-    // Suma en la base sin pisar ventas hechas mientras tanto: solo guarda si el stock
-    // sigue siendo el que se leyó; si cambió, lo vuelve a leer y lo intenta otra vez.
+    // La base suma (registrar_compra, 09) sin pisar las ventas hechas mientras tanto y deja
+    // anotado el producto, cuánto llegó, el stock antes y después, quién y cuándo
+    // (se ve en "Compras y mermas").
+    const FALTA_09 = 'Falta una actualización de la base de datos (09). Avísale al administrador.';
     async function sumarAlStock(prod, cantidad) {
-        for (let intento = 0; intento < 4; intento++) {
-            const lectura = await supabase.from('productos').select('id, stock')
-                .eq('id', prod.id).eq('local', state.currentLocal).eq('activo', true);
-            if (lectura.error) throw lectura.error;
-            const fila = lectura.data?.[0];
-            if (!fila) throw new Error('No se encontró el producto en este local. Actualiza la pantalla.');
-            const antes = fila.stock == null ? null : Number(fila.stock);
-            const nuevo = (antes ?? 0) + cantidad;
-            let cambio = supabase.from('productos').update({ stock: nuevo }).eq('id', prod.id).eq('local', state.currentLocal);
-            cambio = antes === null ? cambio.is('stock', null) : cambio.eq('stock', antes);
-            const { data, error } = await cambio.select('id');
-            if (error) throw error;
-            if (data && data.length === 1) return { antes: antes ?? 0, nuevo };
-        }
-        throw new Error('El stock cambió mientras se guardaba. Inténtalo otra vez.');
+        const { data, error } = await supabase.rpc('registrar_compra', {
+            p_local: state.currentLocal, p_producto: prod.id, p_cantidad: cantidad
+        });
+        if (error) throw funcionFaltante(error) ? new Error(FALTA_09) : error;
+        return { antes: Number(data?.antes) || 0, nuevo: Number(data?.despues) || 0 };
     }
 
     function mostrarLlegada() {
@@ -523,7 +515,8 @@ export function setupInventory({ onProductsLoaded, loadExcel = cargarExcel, desc
                 lotes: currentLotes.length > 0 ? currentLotes : null
             });
             // Al editar, el stock solo se escribe si lo cambiaron a mano: así no se pisan
-            // las ventas que se hicieron mientras el formulario estaba abierto.
+            // las ventas que se hicieron mientras el formulario estaba abierto. La base lo anota
+            // como "Cambio a mano" (y un producto nuevo con stock, como compra) en Compras y mermas.
             const stockTocado = !editing || (stockInput ? String(stockInput.value).trim() : '') !== stockAlAbrir;
             if (stockTocado) payload.stock = stock;
         }
@@ -1103,10 +1096,46 @@ export function setupInventory({ onProductsLoaded, loadExcel = cargarExcel, desc
         await depurarLote(button.getAttribute('data-prodid'), parseInt(button.getAttribute('data-loteidx'), 10));
     });
 
+    // Un lote VENCIDO que se retira es una merma: se pregunta cuántas unidades se botaron y
+    // se descuentan del stock (registrar_merma, motivo "Vencido"). Uno por vencer solo se quita.
     async function depurarLote(prodId, loteIndex) {
         const prod = productById(prodId);
-        if (!puedeEditar() || !prod || !Array.isArray(prod.lotes)) return;
-        if (!await customConfirm('¿Confirmas que ya retiraste este lote de los estantes? Se quitará del sistema y de las alertas.', 'Confirmar depuración', '⚠️')) return;
+        if (!puedeEditar() || !prod || !Array.isArray(prod.lotes) || !prod.lotes[loteIndex]) return;
+        const lote = prod.lotes[loteIndex];
+        let unidades = 0;
+        if (estadoVencimiento(lote.vencimiento) === 'vencido' && !isCombo(prod)) {
+            const stock = prod.stock == null || !Number.isFinite(Number(prod.stock)) ? null : Number(prod.stock);
+            const sugerido = Math.min(Number(lote.qty) || 0, stock ?? Infinity);
+            const texto = await customPrompt(
+                `¿Cuántas unidades vencidas de "${prod.nombre}" retiraste? Se descuentan del stock como merma (Vencido) y quedan en "Compras y mermas".\n\nEl lote era de ${lote.qty}${stock === null ? '' : ` y en stock hay ${stock}`}. Escribe 0 si ya se habían vendido.`,
+                'Retirar lote vencido', '🗑️', Number.isFinite(sugerido) ? `Ej. ${sugerido}` : 'Ej. 3');
+            if (texto === null) return;
+            unidades = String(texto).trim() === '' ? NaN : Number(texto);
+            if (!Number.isSafeInteger(unidades) || unidades < 0 || unidades > 9999) {
+                await customAlert('Escribe cuántas unidades retiraste: un número entero (0 si ya se habían vendido).', 'Cantidad inválida', '⚠️');
+                return;
+            }
+            if (stock !== null && unidades > stock) {
+                await customAlert(`En stock solo hay ${stock} de "${prod.nombre}". Revisa la cantidad.`, 'Cantidad inválida', '⚠️');
+                return;
+            }
+        } else if (!await customConfirm('¿Confirmas que ya retiraste este lote de los estantes? Se quitará del sistema y de las alertas.', 'Confirmar depuración', '⚠️')) {
+            return;
+        }
+        try {
+            if (unidades > 0) {
+                const { error } = await supabase.rpc('registrar_merma', {
+                    p_local: state.currentLocal,
+                    p_items: [{ id: prod.id, cantidad: unidades }],
+                    p_motivo: 'Vencido',
+                    p_nota: `Lote que vencía el ${lote.vencimiento}`
+                });
+                if (error) throw funcionFaltante(error) ? new Error(FALTA_09) : error;
+            }
+        } catch (error) {
+            await customAlert('No se pudo descontar del stock: ' + describeError(error), 'Error', '⚠️');
+            return;
+        }
         const updatedLotes = prod.lotes.filter((_, i) => i !== loteIndex);
         try {
             const { data, error } = await supabase.from('productos')
@@ -1115,9 +1144,12 @@ export function setupInventory({ onProductsLoaded, loadExcel = cargarExcel, desc
             if (error) throw error;
             if (!data || data.length !== 1) throw new Error('No se encontró el producto en este local.');
             await loadProducts();
-            await customAlert('Lote depurado con éxito.', 'Depurado', '✅');
+            await customAlert(unidades > 0
+                ? `Lote depurado. Se descontaron ${unidades} ${unidades === 1 ? 'unidad' : 'unidades'} del stock como merma (Vencido).`
+                : 'Lote depurado con éxito.', 'Depurado', '✅');
         } catch (error) {
-            await customAlert('Error al depurar lote: ' + describeError(error), 'Error', '⚠️');
+            if (unidades > 0) await loadProducts();
+            await customAlert(`${unidades > 0 ? 'La merma se registró, pero no se pudo quitar el lote de las alertas: ' : 'Error al depurar lote: '}${describeError(error)}`, 'Error', '⚠️');
         }
     }
 
