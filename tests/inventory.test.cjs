@@ -38,12 +38,27 @@ const registrarMerma = (params, db) => {
     }
     return { productos: params.p_items.length, unidades: params.p_items.reduce((s, i) => s + i.cantidad, 0), valor: 0 };
 };
+// Como depurar_lote de 10: quita el lote y, si se botaron unidades, las descuenta como merma. Todo junto.
+const depurarLoteRpc = (params, db) => {
+    const p = db.productos.find(x => String(x.id) === String(params.p_producto) && x.local === params.p_local);
+    if (!p) throw new Error('No se encontró el producto en este local. Actualiza la pantalla.');
+    const pos = (p.lotes || []).findIndex(l => JSON.stringify(l) === JSON.stringify(params.p_lote));
+    if (pos < 0) throw new Error('Ese lote ya no está en el sistema (quizás ya lo depuraron). Actualiza la pantalla.');
+    if (params.p_unidades > 0) {
+        if (p.stock < params.p_unidades) throw new Error(`No hay tanto stock de ${p.nombre}: quedan ${p.stock}.`);
+        (db.movimientos_stock ||= []).push({ tipo: 'merma', producto_id: p.id, cantidad: -params.p_unidades, motivo: 'Vencido', nota: `Lote que vencía el ${params.p_lote.vencimiento}` });
+        p.stock -= params.p_unidades;
+    }
+    const quedan = p.lotes.filter((_, i) => i !== pos);
+    p.lotes = quedan.length ? quedan : null;
+    return { unidades: params.p_unidades, stock: p.stock, lotes_restantes: quedan.length };
+};
 
 function setupInventory({ products = [], comboItems = [], confirm = () => true, rpc = {}, nube = {}, fail = {}, opciones = {}, perfil = { rol: 'admin', esAdmin: true } } = {}) {
     const ids = elements(INV_IDS);
     ids.productName.value = 'Agua';
     ids.categoria.value = 'Bebidas';
-    const supabase = fakeSupabase({ tables: { productos: products, combo_items: comboItems }, rpc: { registrar_compra: registrarCompra, registrar_merma: registrarMerma, ...rpc }, fail });
+    const supabase = fakeSupabase({ tables: { productos: products, combo_items: comboItems }, rpc: { registrar_compra: registrarCompra, registrar_merma: registrarMerma, depurar_lote: depurarLoteRpc, ...rpc }, fail });
     const state = { globalProducts: [], combos: new Map(), invFilteredProducts: [], invCurrentPage: 1, invItemsPerPage: 999999, currentLocal: 'LAS BRISAS', perfil };
     const alerts = [];
     const toasts = [];
@@ -559,7 +574,7 @@ test('la vendedora ve el inventario pero no puede crear, editar, borrar ni sumar
     assert.match(t.ids.invCategoryFilters.innerHTML, /Golosinas/, 'pero sí filtra por ellas');
     const alerta = t.ids.alertsList.children[0].innerHTML;
     assert.match(alerta, /Agua/, 've las alertas de vencimiento');
-    assert.doesNotMatch(alerta, /depurar-btn/, 'no marca lotes como depurados');
+    assert.match(alerta, /depurar-btn/, 'sí puede depurar lotes (pedido 2026-12-16)');
 
     // Aunque alguien fuerce los clics, no se escribe nada.
     t.ids.openModalBtn.click();
@@ -572,7 +587,6 @@ test('la vendedora ve el inventario pero no puede crear, editar, borrar ni sumar
     await t.saveCombo();
     await clickRow(t, '.delete-btn', 1);
     await sumarEnTabla(t, 1, '20');
-    await t.ids.alertsList.dispatch('click', { target: { closest: sel => (sel === '.depurar-btn' ? { getAttribute: n => (n === 'data-prodid' ? '1' : '0') } : null) } });
     await clickBorrarCategoria(t, 'Golosinas');
     assert.equal(updates(t).length, 0);
     assert.equal(t.supabase.calls.filter(call => call.op === 'insert').length, 0);
@@ -610,9 +624,11 @@ test('depurar un lote vencido pregunta cuántas unidades se botaron y las descue
     assert.match(preguntas[0].mensaje, /El lote era de 4 y en stock hay 15/);
     assert.equal(preguntas[0].placeholder, 'Ej. 4');
     assert.deepEqual(plain(t.supabase.rpcCalls), [{
-        name: 'registrar_merma',
-        params: { p_local: 'LAS BRISAS', p_items: [{ id: 1, cantidad: 3 }], p_motivo: 'Vencido', p_nota: 'Lote que vencía el 2020-01-01' }
+        name: 'depurar_lote',
+        params: { p_local: 'LAS BRISAS', p_producto: 1, p_lote: { qty: 4, vencimiento: '2020-01-01' }, p_unidades: 3 }
     }]);
+    assert.equal(updates(t).length, 0, 'quitar el lote y descontar van juntos en la base de datos');
+    assert.deepEqual(plain(t.supabase.db.movimientos_stock), [{ tipo: 'merma', producto_id: 1, cantidad: -3, motivo: 'Vencido', nota: 'Lote que vencía el 2020-01-01' }]);
     assert.equal(t.supabase.db.productos[0].stock, 12);
     assert.deepEqual(plain(t.supabase.db.productos[0].lotes), [{ qty: 6, vencimiento: enDias(90) }], 'el lote vencido sale de las alertas');
     assert.match(t.alerts.at(-1), /Se descontaron 3 unidades del stock como merma \(Vencido\)/);
@@ -627,7 +643,9 @@ test('depurar: 0 unidades solo quita el lote; cancelar, una cantidad inválida o
     const cero = conRespuesta('0');
     await cero.inv.loadProducts();
     await clickDepurar(cero, 1);
-    assert.equal(cero.supabase.rpcCalls.length, 0, 'ya se habían vendido: no es merma');
+    assert.equal(cero.supabase.rpcCalls[0].params.p_unidades, 0, 'ya se habían vendido: no es merma');
+    assert.equal(cero.supabase.db.movimientos_stock, undefined);
+    assert.equal(cero.supabase.db.productos[0].stock, 2);
     assert.equal(cero.supabase.db.productos[0].lotes, null);
     assert.match(cero.alerts.at(-1), /Lote depurado con éxito/);
 
@@ -645,7 +663,7 @@ test('depurar: 0 unidades solo quita el lote; cancelar, una cantidad inválida o
     assert.match(mayor.alerts[0], /En stock solo hay 2 de "Yogurt"/);
 });
 
-test('depurar un lote que solo está por vencer no descuenta stock; si la merma falla, el lote se queda', async () => {
+test('depurar un lote que solo está por vencer no descuenta stock; si falta la función 10, nada cambia', async () => {
     let preguntas = 0;
     const porVencer = setupInventory({
         products: [row(1, { stock: 15, lotes: [{ qty: 4, vencimiento: enDias(5) }] })],
@@ -654,17 +672,75 @@ test('depurar un lote que solo está por vencer no descuenta stock; si la merma 
     await porVencer.inv.loadProducts();
     await clickDepurar(porVencer, 1);
     assert.equal(preguntas, 0, 'solo pide confirmar');
-    assert.equal(porVencer.supabase.rpcCalls.length, 0);
+    assert.equal(porVencer.supabase.rpcCalls[0].params.p_unidades, 0);
     assert.equal(porVencer.supabase.db.productos[0].lotes, null);
     assert.equal(porVencer.supabase.db.productos[0].stock, 15);
 
     const falla = setupInventory({
         products: [row(1, { stock: 15, lotes: [{ qty: 4, vencimiento: '2020-01-01' }] })],
-        rpc: { registrar_merma: undefined },
+        rpc: { depurar_lote: undefined },
         nube: { customPrompt: async () => '4' }
     });
     await falla.inv.loadProducts();
     await clickDepurar(falla, 1);
-    assert.match(falla.alerts[0], /No se pudo descontar del stock: Falta una actualización de la base de datos \(09\)/);
-    assert.equal(updates(falla).length, 0, 'el lote no se quita si no se pudo descontar');
+    assert.match(falla.alerts[0], /Error al depurar lote: Falta una actualización de la base de datos \(10\)/);
+    assert.equal(updates(falla).length, 0);
+    assert.deepEqual(plain(falla.supabase.db.productos[0].lotes), [{ qty: 4, vencimiento: '2020-01-01' }], 'el lote se queda');
+    assert.equal(falla.supabase.db.productos[0].stock, 15);
+});
+
+test('la vendedora depura lotes de su local, pero no retira más unidades de las que tenía el lote', async () => {
+    const preguntas = [];
+    const conRespuesta = respuesta => setupInventory({
+        perfil: VENDEDORA,
+        products: [row(1, { nombre: 'Yogurt', stock: 15, lotes: [{ qty: 4, vencimiento: '2020-01-01' }, { qty: 6, vencimiento: enDias(5) }] })],
+        nube: { customPrompt: async mensaje => { preguntas.push(mensaje); return respuesta; } }
+    });
+
+    const vencido = conRespuesta('4');
+    await vencido.inv.loadProducts();
+    assert.equal(vencido.ids.alertsList.children.length, 2);
+    assert.match(vencido.ids.alertsList.children[0].innerHTML, /depurar-btn/);
+    await clickDepurar(vencido, 1, 0);
+    assert.doesNotMatch(preguntas[0], /Compras y mermas/, 'esa vista es solo del admin');
+    assert.deepEqual(plain(vencido.supabase.rpcCalls), [{
+        name: 'depurar_lote',
+        params: { p_local: 'LAS BRISAS', p_producto: 1, p_lote: { qty: 4, vencimiento: '2020-01-01' }, p_unidades: 4 }
+    }]);
+    assert.equal(vencido.supabase.db.productos[0].stock, 11);
+    assert.deepEqual(plain(vencido.supabase.db.productos[0].lotes), [{ qty: 6, vencimiento: enDias(5) }]);
+    assert.equal(updates(vencido).length, 0, 'no escribe productos directo: lo hace la base de datos');
+    assert.match(vencido.alerts.at(-1), /Se descontaron 4 unidades del stock como merma \(Vencido\)/);
+
+    const porVencer = conRespuesta(null);
+    await porVencer.inv.loadProducts();
+    await clickDepurar(porVencer, 1, 1);
+    assert.equal(porVencer.supabase.rpcCalls[0].params.p_unidades, 0, 'por vencer: solo se quita');
+    assert.deepEqual(plain(porVencer.supabase.db.productos[0].lotes), [{ qty: 4, vencimiento: '2020-01-01' }]);
+    assert.equal(porVencer.supabase.db.productos[0].stock, 15);
+
+    const deMas = conRespuesta('5');
+    await deMas.inv.loadProducts();
+    await clickDepurar(deMas, 1, 0);
+    assert.match(deMas.alerts[0], /El lote era de 4 unidades: no puedes retirar más/);
+    assert.equal(deMas.supabase.rpcCalls.length, 0);
+    assert.equal(deMas.supabase.db.productos[0].stock, 15);
+
+    const admin = setupInventory({
+        products: [row(1, { nombre: 'Yogurt', stock: 15, lotes: [{ qty: 4, vencimiento: '2020-01-01' }] })],
+        nube: { customPrompt: async () => '5' }
+    });
+    await admin.inv.loadProducts();
+    await clickDepurar(admin, 1, 0);
+    assert.equal(admin.supabase.rpcCalls[0].params.p_unidades, 5, 'el admin sí puede retirar más que el lote');
+});
+
+test('la vendedora no ve "Depurado" en otro local ni sin perfil', async () => {
+    for (const perfil of [{ ...VENDEDORA, local: 'LOS PINOS' }, null, { rol: 'admin', esAdmin: false }]) {
+        const t = setupInventory({ perfil, products: [row(1, { lotes: [{ qty: 4, vencimiento: '2020-01-01' }] })] });
+        await t.inv.loadProducts();
+        assert.doesNotMatch(t.ids.alertsList.children[0].innerHTML, /depurar-btn/, JSON.stringify(perfil));
+        await clickDepurar(t, 1, 0);
+        assert.equal(t.supabase.rpcCalls.length, 0, JSON.stringify(perfil));
+    }
 });

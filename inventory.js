@@ -22,6 +22,10 @@ const COLOR_VENCIMIENTO = { vencido: '#b42318', 'por-vencer': '#9a5908' };
 // stock. Las vendedoras ven el inventario pero no lo cambian (pedido de la
 // jefa, 2026-11-30). La base de datos aplica la misma regla (07_*.sql).
 const puedeEditar = () => Boolean(state.perfil?.esAdmin);
+// "Depurado" en Alertas de vencimiento: también la vendedora, solo en su local
+// (pedido de la jefatura, 2026-12-16). Poner lotes y fechas sigue siendo del admin.
+const puedeDepurar = () => puedeEditar()
+    || (state.perfil?.rol === 'cajero' && Boolean(state.perfil.local) && state.perfil.local === state.currentLocal);
 
 export function setupInventory({ onProductsLoaded, loadExcel = cargarExcel, descargar = descargarArchivo, ahora = () => new Date() } = {}) {
     // Modal de producto
@@ -1059,7 +1063,7 @@ export function setupInventory({ onProductsLoaded, loadExcel = cargarExcel, desc
         const alertsBadge = document.getElementById('alertsBadge');
         if (!alertsBadge || !alertsList) return;
         alertsList.innerHTML = '';
-        const editable = puedeEditar();
+        const editable = puedeDepurar();
         let alertCount = 0;
 
         state.globalProducts.forEach(prod => {
@@ -1097,22 +1101,30 @@ export function setupInventory({ onProductsLoaded, loadExcel = cargarExcel, desc
     });
 
     // Un lote VENCIDO que se retira es una merma: se pregunta cuántas unidades se botaron y
-    // se descuentan del stock (registrar_merma, motivo "Vencido"). Uno por vencer solo se quita.
+    // se descuentan del stock (motivo "Vencido"). Uno por vencer solo se quita. depurar_lote (10_*.sql)
+    // hace las dos cosas juntas; la vendedora no puede descontar más de lo que tenía el lote.
+    const FALTA_10 = 'Falta una actualización de la base de datos (10). Avísale al administrador.';
     async function depurarLote(prodId, loteIndex) {
         const prod = productById(prodId);
-        if (!puedeEditar() || !prod || !Array.isArray(prod.lotes) || !prod.lotes[loteIndex]) return;
+        if (!puedeDepurar() || !prod || !Array.isArray(prod.lotes) || !prod.lotes[loteIndex]) return;
         const lote = prod.lotes[loteIndex];
         let unidades = 0;
         if (estadoVencimiento(lote.vencimiento) === 'vencido' && !isCombo(prod)) {
             const stock = prod.stock == null || !Number.isFinite(Number(prod.stock)) ? null : Number(prod.stock);
-            const sugerido = Math.min(Number(lote.qty) || 0, stock ?? Infinity);
+            const qty = Number(lote.qty);
+            const tope = !puedeEditar() && Number.isFinite(qty) ? qty : Infinity;
+            const sugerido = Math.min(Number.isFinite(qty) ? qty : 0, stock ?? Infinity);
             const texto = await customPrompt(
-                `¿Cuántas unidades vencidas de "${prod.nombre}" retiraste? Se descuentan del stock como merma (Vencido) y quedan en "Compras y mermas".\n\nEl lote era de ${lote.qty}${stock === null ? '' : ` y en stock hay ${stock}`}. Escribe 0 si ya se habían vendido.`,
+                `¿Cuántas unidades vencidas de "${prod.nombre}" retiraste? Se descuentan del stock como merma (Vencido)${puedeEditar() ? ' y quedan en "Compras y mermas"' : ''}.\n\nEl lote era de ${lote.qty}${stock === null ? '' : ` y en stock hay ${stock}`}. Escribe 0 si ya se habían vendido.`,
                 'Retirar lote vencido', '🗑️', Number.isFinite(sugerido) ? `Ej. ${sugerido}` : 'Ej. 3');
             if (texto === null) return;
             unidades = String(texto).trim() === '' ? NaN : Number(texto);
             if (!Number.isSafeInteger(unidades) || unidades < 0 || unidades > 9999) {
                 await customAlert('Escribe cuántas unidades retiraste: un número entero (0 si ya se habían vendido).', 'Cantidad inválida', '⚠️');
+                return;
+            }
+            if (unidades > tope) {
+                await customAlert(`El lote era de ${lote.qty} unidades: no puedes retirar más. Si hay más vencidos, avisa al administrador.`, 'Cantidad inválida', '⚠️');
                 return;
             }
             if (stock !== null && unidades > stock) {
@@ -1123,34 +1135,21 @@ export function setupInventory({ onProductsLoaded, loadExcel = cargarExcel, desc
             return;
         }
         try {
-            if (unidades > 0) {
-                const { error } = await supabase.rpc('registrar_merma', {
-                    p_local: state.currentLocal,
-                    p_items: [{ id: prod.id, cantidad: unidades }],
-                    p_motivo: 'Vencido',
-                    p_nota: `Lote que vencía el ${lote.vencimiento}`
-                });
-                if (error) throw funcionFaltante(error) ? new Error(FALTA_09) : error;
-            }
+            const { error } = await supabase.rpc('depurar_lote', {
+                p_local: state.currentLocal,
+                p_producto: prod.id,
+                p_lote: lote,
+                p_unidades: unidades
+            });
+            if (error) throw funcionFaltante(error) ? new Error(FALTA_10) : error;
         } catch (error) {
-            await customAlert('No se pudo descontar del stock: ' + describeError(error), 'Error', '⚠️');
+            await customAlert('Error al depurar lote: ' + describeError(error), 'Error', '⚠️');
             return;
         }
-        const updatedLotes = prod.lotes.filter((_, i) => i !== loteIndex);
-        try {
-            const { data, error } = await supabase.from('productos')
-                .update({ lotes: updatedLotes.length ? updatedLotes : null })
-                .eq('id', prod.id).eq('local', state.currentLocal).select('id');
-            if (error) throw error;
-            if (!data || data.length !== 1) throw new Error('No se encontró el producto en este local.');
-            await loadProducts();
-            await customAlert(unidades > 0
-                ? `Lote depurado. Se descontaron ${unidades} ${unidades === 1 ? 'unidad' : 'unidades'} del stock como merma (Vencido).`
-                : 'Lote depurado con éxito.', 'Depurado', '✅');
-        } catch (error) {
-            if (unidades > 0) await loadProducts();
-            await customAlert(`${unidades > 0 ? 'La merma se registró, pero no se pudo quitar el lote de las alertas: ' : 'Error al depurar lote: '}${describeError(error)}`, 'Error', '⚠️');
-        }
+        await loadProducts();
+        await customAlert(unidades > 0
+            ? `Lote depurado. Se descontaron ${unidades} ${unidades === 1 ? 'unidad' : 'unidades'} del stock como merma (Vencido).`
+            : 'Lote depurado con éxito.', 'Depurado', '✅');
     }
 
     return {
