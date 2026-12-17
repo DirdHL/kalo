@@ -79,6 +79,9 @@ export function setupInventory({ onProductsLoaded, loadExcel = cargarExcel, desc
     const comboProductSearch = document.getElementById('comboProductSearch');
     const comboNoResults = document.getElementById('comboNoResults');
     const comboChosenCount = document.getElementById('comboChosenCount');
+    const comboModalTitle = document.getElementById('comboModalTitle');
+    const comboReplaceNote = document.getElementById('comboReplaceNote');
+    let comboReemplaza = null;  // combo sin armar que se reemplaza al guardar ("Armar")
     let comboRows = [];  // { row, prod, checkbox, alCambiar } de cada producto de la lista del combo
 
     // Lotes
@@ -101,6 +104,9 @@ export function setupInventory({ onProductsLoaded, loadExcel = cargarExcel, desc
     const exportInvBtn = document.getElementById('exportInvBtn');
 
     const isCombo = product => state.combos.has(String(product?.id));
+    // Está en "Combos" pero no tiene productos adentro (se hizo como producto normal):
+    // al venderlo descuenta su propio stock y no el de lo que lleva.
+    const comboSinArmar = product => Boolean(product) && !isCombo(product) && mismaCategoria(product.categoria, CATEGORIA_COMBOS);
     const productById = id => state.globalProducts.find(p => String(p.id) === String(id));
 
     function describirCombo(product) {
@@ -425,7 +431,7 @@ export function setupInventory({ onProductsLoaded, loadExcel = cargarExcel, desc
         if (alertaStockInput) alertaStockInput.value = prod.alerta_stock ?? '';
         currentLotes = Array.isArray(prod.lotes) ? prod.lotes.map(lote => ({ ...lote })) : [];
         setComboMode(isCombo(prod));
-        stockAddGroup?.classList.toggle('hidden', isCombo(prod));
+        stockAddGroup?.classList.toggle('hidden', isCombo(prod) || comboSinArmar(prod));
         renderLotes();
         selectedImageName = prod.imagen || '';
         if (previewImg) previewImg.src = resolveImage(selectedImageName);
@@ -631,13 +637,21 @@ export function setupInventory({ onProductsLoaded, loadExcel = cargarExcel, desc
 
     comboPriceInput?.addEventListener('input', updateComboSummary);
 
-    openComboModalBtn?.addEventListener('click', () => {
+    // Con "reemplaza" (botón "Armar" de un combo sin armar) se llena con sus datos
+    // y, al guardar, el combo nuevo ocupa su lugar.
+    function abrirCrearCombo(reemplaza = null) {
         if (!puedeEditar()) return;
+        comboReemplaza = reemplaza;
         comboModal?.classList.remove('hidden');
-        if (comboNameInput) comboNameInput.value = '';
-        if (comboPriceInput) comboPriceInput.value = '';
-        comboSelectedImage = '';
-        if (comboPreviewImg) comboPreviewImg.src = './kalo-logo.png';
+        if (comboModalTitle) comboModalTitle.textContent = reemplaza ? 'Armar combo 🍔' : 'Crear combo 🍔';
+        if (comboReplaceNote) {
+            comboReplaceNote.textContent = reemplaza ? `Elige lo que lleva. Al guardar, reemplaza a "${reemplaza.nombre}".` : '';
+            comboReplaceNote.classList.toggle('hidden', !reemplaza);
+        }
+        if (comboNameInput) comboNameInput.value = reemplaza?.nombre || '';
+        if (comboPriceInput) comboPriceInput.value = reemplaza?.precio_venta ?? '';
+        comboSelectedImage = reemplaza?.imagen || '';
+        if (comboPreviewImg) comboPreviewImg.src = comboSelectedImage ? resolveImage(comboSelectedImage) : './kalo-logo.png';
         if (comboStatusMsg) comboStatusMsg.textContent = '';
         if (comboProductSearch) comboProductSearch.value = '';
         comboRows = [];
@@ -672,7 +686,9 @@ export function setupInventory({ onProductsLoaded, loadExcel = cargarExcel, desc
         filtrarProductosCombo();
         updateComboSummary();
         setTimeout(() => comboProductSearch?.focus(), 100);
-    });
+    }
+
+    openComboModalBtn?.addEventListener('click', () => abrirCrearCombo());
 
     closeComboModalBtn?.addEventListener('click', () => comboModal?.classList.add('hidden'));
 
@@ -701,6 +717,12 @@ export function setupInventory({ onProductsLoaded, loadExcel = cargarExcel, desc
             items.push({ id: productById(checkbox.value)?.id ?? checkbox.value, cantidad });
         }
 
+        const anterior = comboReemplaza;
+        if (anterior && anterior.local && anterior.local !== state.currentLocal) {
+            setStatus('Cambiaste de local. Cierra esta ventana y vuelve a tocar "Armar".');
+            return;
+        }
+
         saveComboBtn.disabled = true;
         saveComboBtn.textContent = 'Guardando...';
         try {
@@ -713,6 +735,25 @@ export function setupInventory({ onProductsLoaded, loadExcel = cargarExcel, desc
             });
             if (error) throw error;
             comboModal?.classList.add('hidden');
+            comboReemplaza = null;
+            if (anterior) {
+                // El de antes se quita igual que con 🗑️ (el historial de ventas se conserva).
+                let quitado = false;
+                try {
+                    const { data, error: errorQuitar } = await supabase.from('productos').update({ activo: false })
+                        .eq('id', anterior.id).eq('local', state.currentLocal).select('id');
+                    quitado = !errorQuitar && Array.isArray(data) && data.length === 1;
+                } catch {
+                    quitado = false;
+                }
+                await loadProducts();
+                if (quitado) {
+                    showToast(`"${nombre}" ya está armado: al venderlo se descuentan sus productos.`, 'success');
+                } else {
+                    await customAlert(`El combo se creó, pero no se pudo quitar el anterior "${anterior.nombre}". Elimínalo con 🗑️.`, 'Falta un paso', '⚠️');
+                }
+                return;
+            }
             await loadProducts();
         } catch (error) {
             setStatus('Error: ' + describeError(error));
@@ -856,13 +897,21 @@ export function setupInventory({ onProductsLoaded, loadExcel = cargarExcel, desc
                 row.classList.add('warning-row');
                 stockWarning = ' <span title="¡Inventario bajo!" class="stock-warning">⚠️</span>';
             }
+            const sinArmar = editable && comboSinArmar(prod);
             const codigo = combo
                 ? `<span class="combo-badge" title="${escapeHtml(describirCombo(prod))}">Combo</span>`
-                : `<code>${escapeHtml(prod.codigo || '')}</code>`;
+                : sinArmar
+                    ? '<span class="combo-badge is-sin-armar" title="No tiene productos adentro: al venderlo no descuenta lo que lleva">Sin armar</span>'
+                    : `<code>${escapeHtml(prod.codigo || '')}</code>`;
             const nombre = escapeHtml(prod.nombre);
             const id = escapeHtml(prod.id);
             // Al lado del stock, un cuadrito para sumar lo que llegó (Enter o "Sumar").
-            const stock = combo ? '<span class="muted" title="Se descuenta de sus componentes">—</span>' : !editable
+            // Un combo no se suma: su stock sale de sus productos. Al que está sin armar se le arma.
+            const stock = combo ? '<span class="muted" title="Se descuenta de sus componentes">—</span>' : sinArmar ? `
+                <div class="stock-cell">
+                    <span class="stock-value">${escapeHtml(prod.stock ?? '—')}</span>
+                    <button type="button" class="armar-combo-btn" data-prodid="${id}" title="Elegir los productos que lleva" aria-label="Armar el combo ${nombre}">🍔 Armar</button>
+                </div>` : !editable
                 ? `<span class="stock-value">${escapeHtml(prod.stock ?? '—')}${stockWarning}</span>` : `
                 <div class="stock-cell">
                     <span class="stock-value">${escapeHtml(prod.stock ?? '—')}${stockWarning}</span>
@@ -922,7 +971,7 @@ export function setupInventory({ onProductsLoaded, loadExcel = cargarExcel, desc
 
     async function sumarDesdeTabla(prodId, input, button) {
         const prod = productById(prodId);
-        if (!puedeEditar() || !prod || isCombo(prod) || sumandoAhora.has(String(prod.id))) return;
+        if (!puedeEditar() || !prod || isCombo(prod) || comboSinArmar(prod) || sumandoAhora.has(String(prod.id))) return;
         const cantidad = cantidadLlegada(input?.value);
         if (!cantidad) {
             await customAlert(`Escribe cuántas unidades llegaron de "${prod.nombre}" (un número entero entre 1 y ${MAX_LLEGADA.toLocaleString('es-PE')}).`, 'Cantidad inválida', '⚠️');
@@ -960,6 +1009,12 @@ export function setupInventory({ onProductsLoaded, loadExcel = cargarExcel, desc
     });
 
     productList?.addEventListener('click', event => {
+        const armarBtn = event.target.closest?.('.armar-combo-btn');
+        if (armarBtn) {
+            const prod = productById(armarBtn.getAttribute('data-prodid'));
+            if (comboSinArmar(prod)) abrirCrearCombo(prod);
+            return undefined;
+        }
         const addBtn = event.target.closest?.('.stock-add-btn');
         if (addBtn) {
             const input = addBtn.closest?.('.stock-add')?.querySelector?.('.stock-add-input') || null;
@@ -1043,18 +1098,20 @@ export function setupInventory({ onProductsLoaded, loadExcel = cargarExcel, desc
         return undefined;
     });
 
-    // Selector del formulario: las categorías + "Combos" + "Nueva categoría…".
+    // Selector del formulario: las categorías + "Nueva categoría…". "Combos" solo sale al editar
+    // algo que ya está en Combos: un combo se hace con "Crear combo", para que descuente lo que lleva.
     const OPCION_NUEVA = '__nueva__';
     function renderSelectCategorias(valor) {
         if (!categoriaInput) return;
         const categorias = listaCategorias(state.globalProducts, [...categoriasCreadas, valor]);
         const opcion = (v, texto) => `<option value="${escapeHtml(v)}">${escapeHtml(texto)}</option>`;
+        const conCombos = mismaCategoria(valor, CATEGORIA_COMBOS);
         categoriaInput.innerHTML = [
             ...categorias.map(c => opcion(c.nombre, `${c.icono} ${c.nombre}`)),
-            opcion(CATEGORIA_COMBOS, `🍔 ${CATEGORIA_COMBOS}`),
+            ...(conCombos ? [opcion(CATEGORIA_COMBOS, `🍔 ${CATEGORIA_COMBOS}`)] : []),
             opcion(OPCION_NUEVA, '➕ Nueva categoría…')
         ].join('');
-        const elegida = [...categorias.map(c => c.nombre), CATEGORIA_COMBOS].find(nombre => mismaCategoria(nombre, valor));
+        const elegida = [...categorias.map(c => c.nombre), ...(conCombos ? [CATEGORIA_COMBOS] : [])].find(nombre => mismaCategoria(nombre, valor));
         categoriaInput.value = elegida || 'Bebidas';
         categoriaPrevia = categoriaInput.value;
     }

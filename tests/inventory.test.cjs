@@ -16,7 +16,7 @@ const INV_IDS = ['productModal', 'productModalTitle', 'openModalBtn', 'closeModa
     'paginationInfo', 'alertsBadge', 'alertsList', 'comboRealSalePrice', 'comboRealCost', 'comboNetProfit',
     'imageUploadFile', 'imageUploadName', 'imageUploadPreview', 'imageUploadBtn', 'imageUploadMsg', 'exportInvBtn',
     'stockAddGroup', 'stockLlegaron', 'stockLlegaronHint', 'invCategoryFilters', 'comboProductSearch', 'comboNoResults',
-    'comboChosenCount'];
+    'comboChosenCount', 'comboModalTitle', 'comboReplaceNote'];
 const XSS = '<img src=x onerror=alert(1)>';
 
 const row = (id, overrides = {}) => ({ id, nombre: `Producto ${id}`, categoria: 'Bebidas', codigo: null, precio_compra: 1, precio_venta: 2, stock: 5, alerta_stock: null, lotes: null, local: 'LAS BRISAS', activo: true, ...overrides });
@@ -253,6 +253,111 @@ test('al crear un combo se buscan los productos por nombre o código, sin tildes
     await buscar('a');
     await t.ids.comboProductSearch.dispatch('keydown', { key: 'Enter' });
     assert.equal(t.ids.comboChosenCount.textContent, '(1 elegido)');
+});
+
+const conComboSinArmar = (extra = {}) => setupInventory({
+    products: [row(1, { nombre: 'Galleta' }), row(2, { nombre: 'Gaseosa' }),
+        row(8, { nombre: 'Combo Lonchera', categoria: 'Combos', stock: 4, precio_venta: 5.5, imagen: 'AGUA-LOA-3L.svg' }),
+        row(9, { nombre: 'Combo Real', categoria: 'Combos', stock: null })],
+    comboItems: [{ combo_id: 9, producto_id: 1, cantidad: 1 }, { combo_id: 9, producto_id: 2, cantidad: 1 }],
+    rpc: { crear_combo: () => ({ id: 50 }) },
+    ...extra
+});
+const filaDe = (t, nombre) => t.ids.productList.children.map(f => f.innerHTML).find(h => h.includes(`<td>${nombre}</td>`));
+const elegirDos = t => {
+    t.ids.comboProductList.querySelectorAll = () => ['1', '2'].map(value => ({
+        value, parentElement: { nextElementSibling: { querySelector: () => ({ value: '1' }) } }
+    }));
+};
+
+test('un combo no tiene "Sumar": el armado muestra —, el que está sin armar se marca y se arma', async () => {
+    const t = conComboSinArmar();
+    await t.inv.loadProducts();
+    assert.match(filaDe(t, 'Combo Real'), /—/);
+    assert.doesNotMatch(filaDe(t, 'Combo Real'), /stock-add-btn|armar-combo-btn/);
+    const sinArmar = filaDe(t, 'Combo Lonchera');
+    assert.match(sinArmar, /Sin armar/);
+    assert.match(sinArmar, /armar-combo-btn/);
+    assert.doesNotMatch(sinArmar, /stock-add-btn/);
+    assert.match(filaDe(t, 'Galleta'), /stock-add-btn/, 'los productos normales siguen con "Sumar"');
+
+    // Aunque llegue un clic de "Sumar", a un combo sin armar no se le suma.
+    await clickRow(t, '.stock-add-btn', 8);
+    assert.equal(t.supabase.rpcCalls.length, 0);
+    assert.deepEqual(t.alerts, []);
+
+    // En Editar tampoco sale "¿Llegó mercadería?".
+    await clickRow(t, '.edit-btn', 8);
+    assert.equal(t.ids.stockAddGroup.classList.contains('hidden'), true);
+    assert.equal(t.ids.categoria.value, 'Combos', 'al editarlo no se le cambia la categoría');
+
+    // La vendedora solo ve el stock (no edita).
+    const vendedora = conComboSinArmar({ perfil: { rol: 'vendedora', esAdmin: false } });
+    await vendedora.inv.loadProducts();
+    assert.doesNotMatch(filaDe(vendedora, 'Combo Lonchera'), /armar-combo-btn|stock-add-btn/);
+});
+
+test('"Armar" crea el combo con sus productos y quita el que estaba sin armar', async () => {
+    const t = conComboSinArmar();
+    await t.inv.loadProducts();
+    await clickRow(t, '.armar-combo-btn', 8);
+    assert.equal(t.ids.comboModal.classList.contains('hidden'), false);
+    assert.equal(t.ids.comboModalTitle.textContent, 'Armar combo 🍔');
+    assert.equal(t.ids.comboNameInput.value, 'Combo Lonchera');
+    assert.equal(String(t.ids.comboPriceInput.value), '5.5');
+    assert.match(t.ids.comboReplaceNote.textContent, /reemplaza a "Combo Lonchera"/);
+    assert.equal(t.ids.comboReplaceNote.classList.contains('hidden'), false);
+    assert.equal(t.ids.comboProductList.children.length, 2, 'solo Galleta y Gaseosa: un combo no va dentro de otro');
+
+    elegirDos(t);
+    await t.saveCombo();
+    assert.deepEqual(plain(t.supabase.rpcCalls[0].params), {
+        p_local: 'LAS BRISAS', p_nombre: 'Combo Lonchera', p_precio: 5.5, p_imagen: 'AGUA-LOA-3L.svg',
+        p_items: [{ id: 1, cantidad: 1 }, { id: 2, cantidad: 1 }]
+    });
+    const quitar = updates(t).at(-1);
+    assert.deepEqual(plain(quitar.payload), { activo: false });
+    assert.deepEqual(plain(quitar.filters), [['eq', 'id', 8], ['eq', 'local', 'LAS BRISAS']]);
+    assert.equal(t.supabase.db.productos.find(p => p.id === 8).activo, false);
+    assert.equal(t.ids.comboModal.classList.contains('hidden'), true);
+    assert.match(t.toasts.at(-1).message, /Combo Lonchera" ya está armado/);
+
+    // Después, "Crear combo" vuelve a ser normal (no reemplaza nada).
+    await t.ids.openComboModalBtn.click();
+    assert.equal(t.ids.comboModalTitle.textContent, 'Crear combo 🍔');
+    assert.equal(t.ids.comboNameInput.value, '');
+    assert.equal(t.ids.comboReplaceNote.classList.contains('hidden'), true);
+});
+
+test('"Armar": si no se puede quitar el de antes, lo avisa; si falla el combo, no quita nada', async () => {
+    const noQuita = conComboSinArmar({ fail: { productos: q => (q.op === 'update' ? { data: null, error: { message: 'boom' } } : null) } });
+    await noQuita.inv.loadProducts();
+    await clickRow(noQuita, '.armar-combo-btn', 8);
+    elegirDos(noQuita);
+    await noQuita.saveCombo();
+    assert.match(noQuita.alerts.at(-1), /El combo se creó, pero no se pudo quitar el anterior "Combo Lonchera"/);
+
+    const sinCombo = conComboSinArmar({ rpc: { crear_combo: () => { throw new Error('Un producto del combo no existe en este local o es otro combo.'); } } });
+    await sinCombo.inv.loadProducts();
+    await clickRow(sinCombo, '.armar-combo-btn', 8);
+    elegirDos(sinCombo);
+    await sinCombo.saveCombo();
+    assert.equal(updates(sinCombo).length, 0);
+    assert.equal(sinCombo.supabase.db.productos.find(p => p.id === 8).activo, true);
+    assert.match(sinCombo.ids.comboStatusMsg.textContent, /Error:/);
+    assert.equal(sinCombo.ids.comboModal.classList.contains('hidden'), false);
+});
+
+test('un producto nuevo no se puede poner en "Combos": los combos se hacen con "Crear combo"', async () => {
+    const t = conComboSinArmar();
+    await t.inv.loadProducts();
+    await t.ids.openModalBtn.click();
+    assert.doesNotMatch(t.ids.categoria.innerHTML, /value="Combos"/);
+    await clickRow(t, '.edit-btn', 1);
+    assert.doesNotMatch(t.ids.categoria.innerHTML, /value="Combos"/);
+    await clickRow(t, '.edit-btn', 9);
+    assert.match(t.ids.categoria.innerHTML, /value="Combos"/, 'un combo que ya existe sigue en Combos');
+    assert.equal(t.ids.categoria.value, 'Combos');
 });
 
 test('un lote que vence hoy aparece como próximo a vencer, no como vencido', async () => {

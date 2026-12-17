@@ -532,6 +532,9 @@ body:has(.modal-overlay:not(.hidden)) { overflow: hidden; }
 .stock-arrival-row .styled-input { width: 140px; }
 .stock-arrival-hint { color: #147556; font-size: 15px; font-weight: 700; }
 .combo-badge { display: inline-block; padding: 2px 8px; border-radius: 6px; background: #fff6eb; color: #aa591d; font-size: 13px; font-weight: 600; cursor: help; }
+.combo-badge.is-sin-armar { background: #fdecea; color: #b42318; }
+.armar-combo-btn { width: auto; min-height: 36px; padding: 4px 10px; border: 1px solid #e8b48a; border-radius: 6px; background: #fff6eb; color: #8a4513; font-size: 14px; font-weight: 700; }
+.armar-combo-btn:hover { background: #fde9d3; }
 
 .modal-title { margin-bottom: 18px; }
 .modal-wide { max-width: 700px; }
