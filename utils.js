@@ -101,6 +101,20 @@ export function funcionFaltante(error) {
     return String(error?.code || '') === 'PGRST202' || /Could not find the function/i.test(String(error?.message || ''));
 }
 
+// Para buscar productos: sin tildes, sin mayúsculas y con espacios simples.
+export function textoBusqueda(texto) {
+    return String(texto ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/\s+/g, ' ').trim();
+}
+
+// ¿El producto coincide con lo escrito? Cada palabra tiene que aparecer en el nombre o en el código,
+// en cualquier orden ("oreo gall" encuentra "Galleta Oreo 36g"). Vacío = todos.
+export function coincideBusqueda(producto, termino) {
+    const palabras = textoBusqueda(termino).split(' ').filter(Boolean);
+    if (!palabras.length) return true;
+    const texto = textoBusqueda(`${producto?.nombre ?? ''} ${producto?.codigo ?? ''}`);
+    return palabras.every(palabra => texto.includes(palabra));
+}
+
 // Código de la operación de Yape / Plin, sin espacios: de 3 a 30 números (se aceptan letras y guiones).
 // Devuelve null si no es válido.
 export function normalizarCodigoYape(texto) {

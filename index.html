@@ -664,8 +664,10 @@
                 </div>
             </div>
             <div class="input-group">
-                <span class="field-label">Productos del combo</span>
+                <span class="field-label">Productos del combo <span id="comboChosenCount" class="combo-chosen-count"></span></span>
+                <input type="search" id="comboProductSearch" class="styled-input combo-search" placeholder="🔍 Buscar producto o código..." aria-label="Buscar producto para el combo" autocomplete="off">
                 <div id="comboProductList" class="combo-product-list"></div>
+                <p id="comboNoResults" class="combo-no-results hidden">No hay productos con ese nombre.</p>
             </div>
             <div id="comboSummary" class="combo-summary">
                 <div><span>Suma de precios individuales:</span><strong id="comboRealSalePrice">S/ 0.00</strong></div>

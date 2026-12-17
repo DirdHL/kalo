@@ -4,7 +4,7 @@ import { AVAILABLE_IMAGES, resolveImage, CATEGORIA_COMBOS, PREFIJO_NUBE, urlImag
 import { listarImagenesNube, subirImagenNube, borrarImagenNube, nombreArchivoImagen } from "./imagenes.js";
 import { customAlert, customConfirm, customPrompt, showToast } from "./ui.js";
 import { listaCategorias, mismaCategoria, categoriaVigente, htmlFiltrosCategoria, normalizarCategoria, esCategoriaBase, MAX_LARGO_CATEGORIA, CATEGORIA_POR_DEFECTO } from "./categorias.js";
-import { escapeHtml, formatMoney, describeError, fetchAll, estadoVencimiento, parseLocalDate, descargarArchivo, funcionFaltante } from "./utils.js";
+import { escapeHtml, formatMoney, describeError, fetchAll, estadoVencimiento, parseLocalDate, descargarArchivo, funcionFaltante, coincideBusqueda } from "./utils.js";
 import { filasInventario, construirExcelInventario, nombreArchivoInventario } from "./inventario-excel.js";
 
 // ExcelJS es pesado: se carga solo al descargar.
@@ -76,6 +76,10 @@ export function setupInventory({ onProductsLoaded, loadExcel = cargarExcel, desc
     const comboProductList = document.getElementById('comboProductList');
     const saveComboBtn = document.getElementById('saveComboBtn');
     const comboStatusMsg = document.getElementById('comboStatusMsg');
+    const comboProductSearch = document.getElementById('comboProductSearch');
+    const comboNoResults = document.getElementById('comboNoResults');
+    const comboChosenCount = document.getElementById('comboChosenCount');
+    let comboRows = [];  // { row, prod, checkbox, alCambiar } de cada producto de la lista del combo
 
     // Lotes
     const lotesList = document.getElementById('lotesList');
@@ -590,7 +594,40 @@ export function setupInventory({ onProductsLoaded, loadExcel = cargarExcel, desc
         comboRealCost.textContent = formatMoney(totalCost);
         comboNetProfit.textContent = formatMoney(profit);
         comboNetProfit.style.color = profit < 0 ? '#b42318' : profit > 0 ? '#147556' : 'var(--text-primary)';
+        const elegidos = comboRows.filter(r => r.checkbox.checked).length;
+        if (comboChosenCount) comboChosenCount.textContent = elegidos ? `(${elegidos} elegido${elegidos === 1 ? '' : 's'})` : '';
     }
+
+    // Muestra solo los productos que coinciden con el buscador. Los ya elegidos
+    // siempre se ven, para poder cambiar su cantidad o quitarlos.
+    function filtrarProductosCombo() {
+        const termino = comboProductSearch ? comboProductSearch.value : '';
+        let coinciden = 0;
+        for (const { row, prod, checkbox } of comboRows) {
+            const coincide = coincideBusqueda(prod, termino);
+            if (coincide) coinciden++;
+            row.classList.toggle('hidden', !coincide && !checkbox.checked);
+            row.classList.toggle('is-chosen', checkbox.checked);
+        }
+        comboNoResults?.classList.toggle('hidden', !termino.trim() || coinciden > 0);
+    }
+
+    comboProductSearch?.addEventListener('input', filtrarProductosCombo);
+    // Enter (o el lector de código de barras) elige el producto si la búsqueda dejó uno solo.
+    comboProductSearch?.addEventListener('keydown', event => {
+        if (event.key !== 'Enter') return;
+        event.preventDefault();
+        const termino = comboProductSearch.value;
+        const candidatos = comboRows.filter(r => !r.checkbox.checked && coincideBusqueda(r.prod, termino));
+        if (!termino.trim() || candidatos.length !== 1) return;
+        const elegido = candidatos[0];
+        elegido.checkbox.checked = true;
+        elegido.alCambiar();
+        comboProductSearch.value = '';
+        filtrarProductosCombo();
+        elegido.row.scrollIntoView?.({ block: 'nearest' });
+        comboProductSearch.focus();
+    });
 
     comboPriceInput?.addEventListener('input', updateComboSummary);
 
@@ -602,6 +639,8 @@ export function setupInventory({ onProductsLoaded, loadExcel = cargarExcel, desc
         comboSelectedImage = '';
         if (comboPreviewImg) comboPreviewImg.src = './kalo-logo.png';
         if (comboStatusMsg) comboStatusMsg.textContent = '';
+        if (comboProductSearch) comboProductSearch.value = '';
+        comboRows = [];
         if (comboProductList) {
             comboProductList.innerHTML = '';
             state.globalProducts.filter(p => !isCombo(p) && p.categoria !== CATEGORIA_COMBOS).forEach(prod => {
@@ -619,15 +658,20 @@ export function setupInventory({ onProductsLoaded, loadExcel = cargarExcel, desc
                 `;
                 const checkbox = row.querySelector('.combo-checkbox');
                 const qtyInput = row.querySelector('.combo-qty-input');
-                checkbox.addEventListener('change', () => {
+                const alCambiar = () => {
                     qtyInput.disabled = !checkbox.checked;
+                    row.classList.toggle('is-chosen', checkbox.checked);
                     updateComboSummary();
-                });
+                };
+                checkbox.addEventListener('change', alCambiar);
                 qtyInput.addEventListener('input', updateComboSummary);
                 comboProductList.appendChild(row);
+                comboRows.push({ row, prod, checkbox, alCambiar });
             });
         }
+        filtrarProductosCombo();
         updateComboSummary();
+        setTimeout(() => comboProductSearch?.focus(), 100);
     });
 
     closeComboModalBtn?.addEventListener('click', () => comboModal?.classList.add('hidden'));

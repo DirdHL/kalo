@@ -568,6 +568,10 @@ body:has(.modal-overlay:not(.hidden)) { overflow: hidden; }
 .combo-row-label input { width: 18px; height: 18px; flex: 0 0 auto; }
 .combo-row-qty { display: flex; align-items: center; gap: 6px; color: var(--text-secondary); font-size: 14px; }
 .combo-row-qty .styled-input { width: 64px; min-height: 36px; padding: 4px; text-align: center; }
+.combo-search { margin: 6px 0 8px; }
+.combo-row.is-chosen { background: rgba(20, 117, 86, .08); border-radius: 8px; }
+.combo-chosen-count { color: #147556; font-weight: 600; }
+.combo-no-results { margin: 8px 0 0; color: var(--text-secondary); font-size: 14px; }
 .combo-summary { margin: 14px 0; padding: 12px 14px; border: 1px solid var(--card-border); border-radius: 8px; background: var(--bg-surface); font-size: 15px; }
 .combo-summary > div { display: flex; justify-content: space-between; gap: 10px; margin-bottom: 6px; }
 .combo-summary span { color: var(--text-secondary); }

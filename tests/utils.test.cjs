@@ -243,3 +243,15 @@ test('resumirPnp: lo entregado a la PNP aparte de los otros descuentos, sin reem
     assert.deepEqual([nada.entregas.length, nada.productos.length, nada.porMes.length, nada.otros.length], [0, 0, 0, 0]);
     assert.equal(u.resumirPnp(undefined).totales.entregas, 0);
 });
+
+test('coincideBusqueda busca por palabras en nombre o código, sin tildes ni mayúsculas', () => {
+    const oreo = { nombre: 'Galleta Oreo 36g', codigo: '7750123' };
+    assert.equal(u.coincideBusqueda(oreo, ''), true);
+    assert.equal(u.coincideBusqueda(oreo, '   '), true);
+    assert.equal(u.coincideBusqueda(oreo, 'oreo GALL'), true);
+    assert.equal(u.coincideBusqueda(oreo, '7750'), true);
+    assert.equal(u.coincideBusqueda(oreo, 'oreo agua'), false);
+    assert.equal(u.coincideBusqueda({ nombre: 'Plátano frito', codigo: null }, 'platano'), true);
+    assert.equal(u.coincideBusqueda({ nombre: 'Platano' }, 'plátano'), true);
+    assert.equal(u.coincideBusqueda(null, 'x'), false);
+});

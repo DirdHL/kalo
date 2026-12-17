@@ -15,7 +15,8 @@ const INV_IDS = ['productModal', 'productModalTitle', 'openModalBtn', 'closeModa
     'loteQtyInput', 'loteExpInput', 'addLoteBtn', 'productList', 'invSearch', 'prevPageBtn', 'nextPageBtn',
     'paginationInfo', 'alertsBadge', 'alertsList', 'comboRealSalePrice', 'comboRealCost', 'comboNetProfit',
     'imageUploadFile', 'imageUploadName', 'imageUploadPreview', 'imageUploadBtn', 'imageUploadMsg', 'exportInvBtn',
-    'stockAddGroup', 'stockLlegaron', 'stockLlegaronHint', 'invCategoryFilters'];
+    'stockAddGroup', 'stockLlegaron', 'stockLlegaronHint', 'invCategoryFilters', 'comboProductSearch', 'comboNoResults',
+    'comboChosenCount'];
 const XSS = '<img src=x onerror=alert(1)>';
 
 const row = (id, overrides = {}) => ({ id, nombre: `Producto ${id}`, categoria: 'Bebidas', codigo: null, precio_compra: 1, precio_venta: 2, stock: 5, alerta_stock: null, lotes: null, local: 'LAS BRISAS', activo: true, ...overrides });
@@ -208,6 +209,50 @@ test('los nombres con HTML se muestran como texto en la tabla, los combos y las 
         assert.equal(html.includes('<script>'), false);
         assert.match(html, /&lt;img src=x onerror=alert\(1\)&gt;/);
     }
+});
+
+test('al crear un combo se buscan los productos por nombre o código, sin tildes', async () => {
+    const t = setupInventory({
+        products: [row(1, { nombre: 'Galleta Oreo 36g', codigo: '7750' }), row(2, { nombre: 'Agua Cielo' }),
+            row(3, { nombre: 'Plátano frito' }), row(9, { nombre: 'Combo', categoria: 'Combos', stock: null })]
+    });
+    await t.inv.loadProducts();
+    t.ids.comboProductSearch.value = 'algo de antes';
+    await t.ids.openComboModalBtn.click();
+    assert.equal(t.ids.comboProductSearch.value, '', 'el buscador empieza vacío');
+    const filas = t.ids.comboProductList.children;
+    const visibles = () => filas.filter(f => !f.classList.contains('hidden')).map(f => f.innerHTML.match(/(Galleta|Agua|Plátano)/)[1]);
+    assert.deepEqual(visibles(), ['Plátano', 'Agua', 'Galleta']);
+    assert.equal(filas.length, 3, 'los combos no se pueden meter dentro de otro combo');
+
+    const buscar = async texto => { t.ids.comboProductSearch.value = texto; await t.ids.comboProductSearch.dispatch('input'); };
+    await buscar('OREO gall');
+    assert.deepEqual(visibles(), ['Galleta']);
+    await buscar('platano');
+    assert.deepEqual(visibles(), ['Plátano']);
+    await buscar('775');
+    assert.deepEqual(visibles(), ['Galleta']);
+
+    // Enter elige el único que quedó, limpia el buscador y se vuelven a ver todos.
+    await t.ids.comboProductSearch.dispatch('keydown', { key: 'Enter' });
+    const oreo = filas.find(f => f.innerHTML.includes('Galleta'));
+    assert.equal(t.ids.comboProductSearch.value, '');
+    assert.equal(visibles().length, 3);
+    assert.equal(oreo.classList.contains('is-chosen'), true);
+    assert.equal(t.ids.comboChosenCount.textContent, '(1 elegido)');
+
+    // Lo elegido sigue a la vista aunque la búsqueda no lo encuentre.
+    await buscar('zzz');
+    assert.deepEqual(visibles(), ['Galleta']);
+    assert.equal(t.ids.comboNoResults.classList.contains('hidden'), false);
+    await buscar('agua');
+    assert.deepEqual(visibles(), ['Agua', 'Galleta']);
+    assert.equal(t.ids.comboNoResults.classList.contains('hidden'), true);
+
+    // Con varios resultados, Enter no elige nada al azar.
+    await buscar('a');
+    await t.ids.comboProductSearch.dispatch('keydown', { key: 'Enter' });
+    assert.equal(t.ids.comboChosenCount.textContent, '(1 elegido)');
 });
 
 test('un lote que vence hoy aparece como próximo a vencer, no como vencido', async () => {
