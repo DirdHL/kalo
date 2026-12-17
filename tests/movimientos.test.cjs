@@ -133,6 +133,8 @@ test('ir al mes anterior pide ese mes; un mes sin registros lo dice', async () =
     assert.deepEqual(plain(q.filters.slice(1)), [['gte', 'fecha', '2026-11-01T05:00:00.000Z'], ['lt', 'fecha', '2026-12-01T05:00:00.000Z']]);
     assert.equal(filas(t).length, 1);
     assert.equal(t.ids.movMonthLabel.textContent, 'Noviembre 2026');
+    assert.doesNotMatch(t.ids.movResumen.innerHTML, /cafetera/, 'si ese mes no se usó agua para la cafetera, la tarjeta no sale');
+    assert.match(t.ids.movResumen.innerHTML, /Compras<\/span>/);
     assert.equal(t.ids.movNextMonthBtn.disabled, false);
     await t.ids.movPrevMonthBtn.click();
     assert.match(rendered(t.ids.movList), /No hay compras ni mermas registradas en octubre 2026/);

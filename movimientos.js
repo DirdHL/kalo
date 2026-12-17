@@ -269,7 +269,8 @@ export function setupMovimientos({ onStockChanged, loadExcel = cargarExcel, desc
         resumenEl.innerHTML = [
             card('Compras', formatMoney(r.valorCompras), `${r.unidadesCompradas} unidades en ${r.compras} ${r.compras === 1 ? 'ingreso' : 'ingresos'}`, 'is-compra'),
             card('Mermas', formatMoney(r.valorPerdidas), `${unidades(perdida)} unidades vencidas, dañadas u otras`, 'is-merma'),
-            card('Agua para la cafetera', formatMoney(r.valorConsumo), `${unidades(consumo)} unidades usadas en el local`, 'is-consumo'),
+            // Solo si en este periodo se usó agua para la cafetera: en S/ 0.00 confundía.
+            unidades(consumo) > 0 ? card('Agua para la cafetera', formatMoney(r.valorConsumo), `${unidades(consumo)} unidades usadas en el local`, 'is-consumo') : '',
             card('Cambios a mano', String(r.ajustes), 'Veces que se cambió el "Stock total"', 'is-ajuste')
         ].join('');
     }
