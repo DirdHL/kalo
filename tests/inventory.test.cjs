@@ -17,7 +17,7 @@ const INV_IDS = ['productModal', 'productModalTitle', 'openModalBtn', 'closeModa
     'imageUploadFile', 'imageUploadName', 'imageUploadPreview', 'imageUploadBtn', 'imageUploadMsg', 'exportInvBtn',
     'stockAddGroup', 'stockLlegaron', 'stockLlegaronHint', 'invCategoryFilters', 'comboProductSearch', 'comboNoResults',
     'comboChosenCount', 'comboModalTitle', 'comboReplaceNote', 'categoriaModal', 'categoriaModalTitle',
-    'categoriaNombreGroup', 'categoriaNombreInput', 'categoriaEmojiGrid', 'categoriaPreview', 'categoriaStatusMsg',
+    'categoriaNombreGroup', 'categoriaNombreInput', 'categoriaEmojiTabs', 'categoriaEmojiGrid', 'categoriaPreview', 'categoriaStatusMsg',
     'categoriaCancelBtn', 'categoriaSaveBtn'];
 const XSS = '<img src=x onerror=alert(1)>';
 
@@ -667,7 +667,12 @@ test('al crear una categoría se elige su emoji: se guarda para todas las cajas'
     assert.equal(t.ids.categoriaModalTitle.textContent, 'Nueva categoría');
     assert.equal(t.ids.categoriaNombreGroup.classList.contains('hidden'), false);
     const emojis = t.ids.categoriaEmojiGrid.innerHTML.match(/data-emoji="[^"]+"/g);
-    assert.equal(emojis.length, categorias().ICONOS_CATEGORIA.length, 'muestra todos los emojis');
+    const c = categorias();
+    assert.equal(emojis.length, c.ICONOS_CATEGORIA.length, 'muestra todos los emojis');
+    assert.ok(c.ICONOS_CATEGORIA.length >= 250, 'muchos, sobre todo de comida y productos de tienda');
+    assert.equal(t.ids.categoriaEmojiTabs.innerHTML.match(/class="emoji-tab"/g).length, c.GRUPOS_ICONOS.length, 'un botón por grupo');
+    assert.match(t.ids.categoriaEmojiTabs.innerHTML, /data-grupo="1">🥤 Bebidas</);
+    assert.match(t.ids.categoriaEmojiGrid.innerHTML, /<span class="emoji-grupo" data-grupo-titulo="6">Frutas y verduras<\/span><button[^>]*data-emoji="🍎"/);
     t.ids.categoriaNombreInput.value = 'panadería';
     await t.ids.categoriaNombreInput.dispatch('input');
     await tocarEmoji(t, '🍞');
@@ -1024,6 +1029,19 @@ test('el SQL 11 guarda los emojis: todos los ven, solo el admin los cambia, y us
         assert.ok(c.iconoValido(icono) && [...icono].length <= 16 && !/[<>&"'`\s]/.test(icono), icono);
     }
     assert.equal(new Set(c.ICONOS_CATEGORIA).size, c.ICONOS_CATEGORIA.length, 'sin repetidos');
+    assert.deepEqual(plain(c.ICONOS_CATEGORIA), plain(c.GRUPOS_ICONOS.flatMap(g => g.iconos)));
+    // Que se vean como emoji en Windows 10: forma completa (con su FE0F) y solo hasta Emoji 12.
+    const emoji12Permitidos = new Set([0x1FA70, 0x1FA71, 0x1FA72, 0x1FA73, 0x1FA78, 0x1FA79, 0x1FA7A, 0x1FA80, 0x1FA81, 0x1FA82,
+        0x1FA90, 0x1FA91, 0x1FA92, 0x1FA93, 0x1FA94, 0x1FA95]);
+    const emoji13oMas = new Set([0x1F6D6, 0x1F6D7, 0x1F6DC, 0x1F6DD, 0x1F6DE, 0x1F6DF, 0x1F6FB, 0x1F6FC, 0x1F7F0, 0x1F90C, 0x1F972,
+        0x1F977, 0x1F978, 0x1F979, 0x1F9A3, 0x1F9A4, 0x1F9AB, 0x1F9AC, 0x1F9AD, 0x1F9CB, 0x1F9CC]);
+    for (const icono of c.ICONOS_CATEGORIA) {
+        assert.match(icono, /^\p{RGI_Emoji}$/v, `${icono} en su forma completa`);
+        for (const char of icono) {
+            const cp = char.codePointAt(0);
+            assert.ok(!emoji13oMas.has(cp) && (cp < 0x1FA70 || emoji12Permitidos.has(cp)), `${icono} no se ve en Windows 10`);
+        }
+    }
     assert.equal(c.ICONOS_CATEGORIA[0], c.ICONO_CATEGORIA_NUEVA);
     for (const nombre of ['Panadería', '  Útiles   escolares ', 'NIÑOS']) {
         const clave = c.claveCategoria(nombre);

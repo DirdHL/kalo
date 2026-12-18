@@ -14,16 +14,28 @@ export const CATEGORIAS_BASE = [
     { nombre: 'Otros', icono: '📦' }
 ];
 export const ICONO_CATEGORIA_NUEVA = '🏷️';
-// Para elegir al crear una categoría (todos se ven en Windows 10 y en celulares).
-export const ICONOS_CATEGORIA = [
-    '🏷️', '🥤', '🧃', '💧', '☕', '🍺', '🍷', '🥛', '🧀', '🥚',
-    '🍞', '🥐', '🍪', '🍫', '🍬', '🍭', '🍩', '🍰', '🍦', '🍿',
-    '🥜', '🍟', '🌭', '🥪', '🍕', '🍗', '🥩', '🍚', '🍝', '🥫',
-    '🍎', '🍌', '🍊', '🍋', '🍇', '🍓', '🍉', '🥑', '🥕', '🌽',
-    '🧼', '🧴', '🧻', '🧽', '🧹', '💊', '🍼', '🐶', '🐱', '🚬',
-    '✏️', '📒', '🎒', '🔋', '💡', '📱', '🎁', '🧸', '⚽', '🏐',
-    '🧊', '❄️', '🔥', '⭐', '🛒', '📦', '💰', '🎉', '🌸', '🏠'
+// Para elegir al crear una categoría, por grupos (todos se ven en Windows 10 y en celulares:
+// solo emojis hasta la versión 12; las pruebas lo revisan).
+export const GRUPOS_ICONOS = [
+    { nombre: 'Tienda', iconos: ['🏷️', '🛒', '🛍️', '🏪', '📦', '⭐', '✨', '🔥', '💰', '💵', '🧾', '🎉'] },
+    { nombre: 'Bebidas', iconos: ['🥤', '🧃', '💧', '🚰', '🥛', '☕', '🍵', '🧉', '⚡', '🧊', '🍺', '🍻', '🍷', '🍾', '🥂', '🥃', '🍸', '🍹', '🍶'] },
+    { nombre: 'Snacks y dulces', iconos: ['🍬', '🍭', '🍫', '🍪', '🍿', '🥜', '🌰', '🥨', '🍘', '🍩', '🧁', '🍰', '🎂', '🥧', '🍮', '🍯', '🍦', '🍨', '🍧', '🥠', '🍡'] },
+    { nombre: 'Panadería y desayuno', iconos: ['🍞', '🥐', '🥖', '🥯', '🥞', '🧇', '🧈', '🧀', '🥚', '🍳', '🥣'] },
+    { nombre: 'Comidas', iconos: ['🍔', '🍟', '🍕', '🌭', '🥪', '🌮', '🌯', '🥙', '🧆', '🍣', '🍱', '🍙', '🍛', '🍜', '🍝', '🍲', '🥘', '🥗', '🥟', '🥡', '🍢', '🍠'] },
+    { nombre: 'Carnes y pescados', iconos: ['🍗', '🥩', '🍖', '🥓', '🐔', '🐄', '🐖', '🐟', '🍤', '🦐', '🦀', '🦑', '🦞', '🦪'] },
+    { nombre: 'Frutas y verduras', iconos: ['🍎', '🍏', '🍐', '🍊', '🍋', '🍌', '🍉', '🍇', '🍓', '🍈', '🍒', '🍑', '🥭', '🍍', '🥥', '🥝', '🍅', '🍆', '🥑', '🥦', '🥬', '🥒', '🌶️', '🌽', '🥕', '🧄', '🧅', '🥔', '🍄', '🌿'] },
+    { nombre: 'Abarrotes y cocina', iconos: ['🥫', '🌾', '🍚', '🧂', '🥄', '🍴', '🍽️', '🔪', '🥢'] },
+    { nombre: 'Limpieza y cuidado', iconos: ['🧼', '🧴', '🧽', '🧻', '🧹', '🧺', '🗑️', '♻️', '🚿', '🛁', '🚽', '🦷', '🪒', '💄', '💅'] },
+    { nombre: 'Salud y bebé', iconos: ['💊', '💉', '🩹', '🌡️', '🩺', '😷', '🍼', '👶'] },
+    { nombre: 'Hogar y ferretería', iconos: ['🏠', '🔑', '💡', '🔦', '🕯️', '🔋', '🔌', '🔧', '🔨', '🔩', '🧰', '🧲', '🧯', '🪑', '🛏️', '🧵', '🧶', '🌱', '💐', '🌹', '🌻', '🌸'] },
+    { nombre: 'Útiles y oficina', iconos: ['✏️', '🖊️', '🖍️', '🎨', '📒', '📓', '📚', '📏', '📐', '✂️', '📎', '🖇️', '📌', '🗂️', '✉️', '📰', '🧮', '🎒'] },
+    { nombre: 'Celulares y tecnología', iconos: ['📱', '📶', '🎧', '📷', '⌚', '🎮', '🕹️', '💿', '📺'] },
+    { nombre: 'Fiestas y juguetes', iconos: ['🎁', '🎈', '🎊', '🎀', '🎄', '🎅', '🧸', '🪀', '🪁', '🧩', '🎲', '🃏', '🎟️'] },
+    { nombre: 'Deportes y ropa', iconos: ['⚽', '🏀', '🏐', '🏈', '⚾', '🎾', '🏓', '🏸', '🥊', '🥅', '🏆', '🥇', '🏋️', '🚴', '🏊', '👟', '👕', '👖', '🩳', '🧦', '🧢', '🧤', '🧣', '🕶️', '👓'] },
+    { nombre: 'Mascotas', iconos: ['🐶', '🐱', '🐾', '🦴', '🐦', '🐠'] },
+    { nombre: 'Otros', iconos: ['🚬', '⛽', '❄️', '☀️', '❤️', '💯', '🆕'] }
 ];
+export const ICONOS_CATEGORIA = GRUPOS_ICONOS.flatMap(grupo => grupo.iconos);
 // Adonde van los productos de una categoría que se elimina.
 export const CATEGORIA_POR_DEFECTO = 'Otros';
 export const MAX_LARGO_CATEGORIA = 30;

@@ -91,7 +91,11 @@ h2 { font-size: 20px; }
 .cat-emoji-btn { width: auto; min-height: 42px; padding: 0 9px; border: 1px solid var(--card-border); border-left: 0; border-radius: 0; background: var(--card-bg); font-size: 15px; line-height: 1; }
 .cat-emoji-btn:hover { background: #eef6f6; border-color: #a9d3d4; }
 .categoria-modal { max-width: 540px; }
-.emoji-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(46px, 1fr)); gap: 6px; max-height: min(300px, 42vh); margin: 6px 0 12px; padding: 4px; overflow-y: auto; }
+.emoji-tabs { display: flex; gap: 6px; margin-top: 6px; padding: 2px 2px 6px; overflow-x: auto; }
+.emoji-tab { flex: 0 0 auto; width: auto; min-height: 36px; padding: 4px 10px; border: 1px solid var(--card-border); border-radius: 999px; background: var(--card-bg); color: var(--text-secondary); font-size: 13px; font-weight: 600; white-space: nowrap; }
+.emoji-tab:hover { border-color: #a9d3d4; color: var(--primary); }
+.emoji-grid { position: relative; display: grid; grid-template-columns: repeat(auto-fill, minmax(46px, 1fr)); gap: 6px; max-height: min(340px, 40vh); margin: 4px 0 12px; padding: 0 4px 4px; overflow-y: auto; border: 1px solid var(--card-border); border-radius: 10px; }
+.emoji-grupo { grid-column: 1 / -1; padding: 8px 2px 2px; color: var(--text-secondary); font-size: 13px; font-weight: 700; }
 .emoji-btn { width: auto; min-height: 46px; padding: 0; border: 1px solid var(--card-border); border-radius: 8px; background: var(--card-bg); font-size: 24px; line-height: 1; }
 .emoji-btn:hover { border-color: #a9d3d4; background: #f3f8f6; }
 .emoji-btn.is-selected { border: 2px solid var(--primary); background: #e6f4ef; box-shadow: 0 0 0 2px rgb(20 117 86 / 15%); }

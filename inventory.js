@@ -3,7 +3,7 @@ import { state } from "./state.js";
 import { AVAILABLE_IMAGES, resolveImage, CATEGORIA_COMBOS, PREFIJO_NUBE, urlImagenNube, etiquetaImagen } from "./constants.js";
 import { listarImagenesNube, subirImagenNube, borrarImagenNube, nombreArchivoImagen } from "./imagenes.js";
 import { customAlert, customConfirm, customPrompt, showToast } from "./ui.js";
-import { listaCategorias, mismaCategoria, categoriaVigente, htmlFiltrosCategoria, normalizarCategoria, esCategoriaBase, MAX_LARGO_CATEGORIA, CATEGORIA_POR_DEFECTO, ICONOS_CATEGORIA, ICONO_CATEGORIA_NUEVA, iconoValido, iconoDeCategoria, claveCategoria } from "./categorias.js";
+import { listaCategorias, mismaCategoria, categoriaVigente, htmlFiltrosCategoria, normalizarCategoria, esCategoriaBase, MAX_LARGO_CATEGORIA, CATEGORIA_POR_DEFECTO, GRUPOS_ICONOS, ICONOS_CATEGORIA, ICONO_CATEGORIA_NUEVA, iconoValido, iconoDeCategoria, claveCategoria } from "./categorias.js";
 import { escapeHtml, formatMoney, describeError, fetchAll, estadoVencimiento, parseLocalDate, descargarArchivo, funcionFaltante, tablaFaltante, coincideBusqueda } from "./utils.js";
 import { filasInventario, construirExcelInventario, nombreArchivoInventario } from "./inventario-excel.js";
 
@@ -1137,6 +1137,7 @@ export function setupInventory({ onProductsLoaded, loadExcel = cargarExcel, desc
     const categoriaModalTitle = document.getElementById('categoriaModalTitle');
     const categoriaNombreGroup = document.getElementById('categoriaNombreGroup');
     const categoriaNombreInput = document.getElementById('categoriaNombreInput');
+    const categoriaEmojiTabs = document.getElementById('categoriaEmojiTabs');
     const categoriaEmojiGrid = document.getElementById('categoriaEmojiGrid');
     const categoriaPreview = document.getElementById('categoriaPreview');
     const categoriaStatusMsg = document.getElementById('categoriaStatusMsg');
@@ -1157,8 +1158,17 @@ export function setupInventory({ onProductsLoaded, loadExcel = cargarExcel, desc
             if (categoriaNombreInput) categoriaNombreInput.value = '';
             if (categoriaSaveBtn) categoriaSaveBtn.textContent = editar ? 'Guardar' : 'Crear categoría';
             if (categoriaStatusMsg) categoriaStatusMsg.textContent = '';
+            // Arriba, un botón por grupo para saltar a él; abajo, todos los emojis con el título de su grupo.
+            if (categoriaEmojiTabs) {
+                categoriaEmojiTabs.innerHTML = GRUPOS_ICONOS.map((grupo, i) =>
+                    `<button type="button" class="emoji-tab" data-grupo="${i}">${escapeHtml(grupo.iconos[0])} ${escapeHtml(grupo.nombre)}</button>`).join('');
+            }
             if (categoriaEmojiGrid) {
-                categoriaEmojiGrid.innerHTML = ICONOS_CATEGORIA.map(e => `<button type="button" class="emoji-btn" data-emoji="${escapeHtml(e)}" aria-pressed="false" aria-label="Emoji ${escapeHtml(e)}">${escapeHtml(e)}</button>`).join('');
+                categoriaEmojiGrid.innerHTML = GRUPOS_ICONOS.map((grupo, i) =>
+                    `<span class="emoji-grupo" data-grupo-titulo="${i}">${escapeHtml(grupo.nombre)}</span>`
+                    + grupo.iconos.map(e => `<button type="button" class="emoji-btn" data-emoji="${escapeHtml(e)}" aria-pressed="false" aria-label="Emoji ${escapeHtml(e)}">${escapeHtml(e)}</button>`).join('')
+                ).join('');
+                categoriaEmojiGrid.scrollTop = 0;
             }
             marcarEmojiElegido();
             categoriaModal?.classList.remove('hidden');
@@ -1214,6 +1224,12 @@ export function setupInventory({ onProductsLoaded, loadExcel = cargarExcel, desc
         ventanaCategoria.icono = icono;
         ventanaCategoria.elegido = true;
         marcarEmojiElegido();
+    });
+    categoriaEmojiTabs?.addEventListener('click', event => {
+        const tab = event.target.closest?.('.emoji-tab');
+        if (!tab || !categoriaEmojiGrid) return;
+        const titulo = categoriaEmojiGrid.querySelector?.(`[data-grupo-titulo="${Number(tab.getAttribute('data-grupo'))}"]`);
+        if (titulo) categoriaEmojiGrid.scrollTo?.({ top: titulo.offsetTop, behavior: 'smooth' });
     });
     categoriaNombreInput?.addEventListener('input', marcarEmojiElegido);
     categoriaNombreInput?.addEventListener('keydown', event => {
