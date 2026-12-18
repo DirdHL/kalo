@@ -56,7 +56,9 @@ h2 { font-size: 20px; }
 .brand-copy { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
 .brand-name { font-size: 21px; font-weight: 800; letter-spacing: -.055em; line-height: 1; }
 #localLabel { color: #e0e8dd; font-size: 14px; font-weight: 500; white-space: nowrap; }
-.nav-links { min-width: 0; display: flex; justify-content: center; align-items: center; gap: 4px; overflow-x: auto; scrollbar-width: auto; }
+/* "safe": si algún día las pestañas no entran, se cortan solo por la derecha y se llega a ellas
+   desplazando; con "center" a secas también se cortaría la primera ("Vender"), sin forma de verla. */
+.nav-links { min-width: 0; display: flex; justify-content: safe center; align-items: center; gap: 4px; overflow-x: auto; scrollbar-width: auto; }
 .nav-btn { position: relative; display: flex; align-items: center; justify-content: center; gap: 7px; flex-shrink: 0; min-height: 44px; border: 0; border-radius: 9px; padding: 10px 13px; background: transparent; color: #eef2e7; font-size: 16px; font-weight: 600; white-space: nowrap; transition: background .15s, color .15s; }
 .nav-btn .icon { width: 17px; height: 17px; }
 .nav-btn:hover { background: #e6ebe2; color: var(--text-primary); }
@@ -291,6 +293,13 @@ body:has(.modal-overlay:not(.hidden)) { overflow: hidden; }
     .pos-products-section { padding: 13px; }
     .pos-grid { grid-template-columns: repeat(auto-fill, minmax(162px, 1fr)); gap: 8px; }
     .product-card { min-height: 220px; }
+}
+/* Las 6 pestañas de administración recién entran en una fila desde 1280px (las 4 de la vendedora,
+   siempre): hasta ahí la cabecera del admin usa dos filas, como en tablet, con todo a la vista. */
+@media (min-width: 961px) and (max-width: 1279px) {
+    .top-nav:has(#navStatsBtn:not(.hidden)) { grid-template-columns: minmax(0, 1fr) auto; gap: 8px; }
+    .top-nav:has(#navStatsBtn:not(.hidden)) .nav-links { grid-column: 1 / -1; grid-row: 2; justify-content: flex-start; border-top: 1px solid var(--card-border); padding-top: 6px; }
+    .top-nav:has(#navStatsBtn:not(.hidden)) .nav-btn { flex: 1 0 auto; }
 }
 /* En ventanas muy bajas, una lista mantiene nombre y precio completos a la vista. */
 @media (max-height: 560px) and (min-width: 761px) {
