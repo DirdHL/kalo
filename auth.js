@@ -212,7 +212,6 @@ export function setupAuth({ onReady, onSignedOut, onMfaChanged } = {}) {
             return;
         }
 
-        let mfaPendiente = false;
         if (perfil.rol === 'admin') {
             let mfa;
             try {
@@ -230,11 +229,9 @@ export function setupAuth({ onReady, onSignedOut, onMfaChanged } = {}) {
                 await iniciarActivacion({ obligatoria: true });
                 return;
             }
-            mfaPendiente = !mfa.verificado;
         }
 
         state.perfil = perfil;
-        state.mfaPendiente = mfaPendiente;
         const local = resolverLocalInicial(perfil, window.location.search, leerLocalGuardado());
         if (local) entrarAlLocal(local);
         else mostrarSelectorDeLocal();
@@ -342,7 +339,6 @@ export function setupAuth({ onReady, onSignedOut, onMfaChanged } = {}) {
                 enrollInput.select();
                 return;
             }
-            state.mfaPendiente = false;
             await customAlert('Desde ahora, al entrar se te pedirá el código de 6 dígitos de tu app.', 'Verificación activada', '✅');
             if (state.perfil && state.currentLocal) {
                 mostrar(appView);
@@ -452,7 +448,6 @@ export function setupAuth({ onReady, onSignedOut, onMfaChanged } = {}) {
 
     return {
         cerrarSesion: () => cerrarSesion(''),
-        mostrarSelectorDeLocal,
-        activarMfa: () => iniciarActivacion({ obligatoria: false })
+        mostrarSelectorDeLocal
     };
 }

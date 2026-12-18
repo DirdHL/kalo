@@ -51,9 +51,9 @@ h2 { font-size: 20px; }
 /* Navegación compacta: la sucursal siempre queda identificada. */
 .app-layout { display: flex; flex-direction: column; gap: 12px; height: calc(100vh - 24px); height: calc(100dvh - 24px); min-height: 420px; }
 .top-nav { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 20px; flex: 0 0 auto; padding: 10px 18px; border-radius: 14px; background: #233e3a; border-color: #233e3a; }
-.brand { display: flex; align-items: center; gap: 10px; color: #fff6e8; text-decoration: none; }
+.brand { display: flex; align-items: center; gap: 10px; min-width: 0; color: #fff6e8; text-decoration: none; }
 .brand img { width: 36px; height: 40px; object-fit: contain; }
-.brand-copy { display: flex; flex-direction: column; gap: 1px; }
+.brand-copy { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
 .brand-name { font-size: 21px; font-weight: 800; letter-spacing: -.055em; line-height: 1; }
 #localLabel { color: #e0e8dd; font-size: 14px; font-weight: 500; white-space: nowrap; }
 .nav-links { min-width: 0; display: flex; justify-content: center; align-items: center; gap: 4px; overflow-x: auto; scrollbar-width: auto; }
@@ -369,13 +369,12 @@ body:has(.modal-overlay:not(.hidden)) { overflow: hidden; }
 .local-name { font-size: 22px; font-weight: 700; line-height: 1.4; letter-spacing: -.4px; overflow-wrap: anywhere; }
 .local-action { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 20px; padding-top: 18px; border-top: 1px solid #a9b7aa; color: var(--primary); font-size: 16px; font-weight: 700; }
 
-.local-line { display: flex; align-items: center; gap: 6px; }
+/* Si el local y "Cambiar" no caben en una línea (celular angosto), "Cambiar" baja a la siguiente
+   en vez de quedar tapado por los botones de la derecha. */
+.local-line { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; }
 .local-switch { min-height: 26px; padding: 1px 8px; border: 1px solid #6f8a81; border-radius: 6px; background: transparent; color: #e0e8dd; font-size: 13px; font-weight: 600; }
 .local-switch:hover { background: #e6ebe2; color: var(--text-primary); }
 .nav-actions { display: flex; align-items: center; gap: 8px; }
-.mfa-btn { display: flex; align-items: center; gap: 6px; width: auto; min-height: 44px; padding: 8px 12px; background: #f2b65f; border-color: #f2b65f; color: #182c29; }
-.mfa-btn:hover { background: #ffc678; border-color: #ffc678; }
-.mfa-btn .icon { width: 16px; height: 16px; }
 
 .view-panel { display: flex; flex-direction: column; }
 .header-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
@@ -646,10 +645,10 @@ body:has(.modal-overlay:not(.hidden)) { overflow: hidden; }
     .local-card { display: grid; grid-template-columns: 46px minmax(0, 1fr); column-gap: 14px; padding: 16px; }
     .local-icon { grid-row: span 2; align-self: center; width: 46px; height: 46px; margin: 0; }
     .local-action { margin-top: 4px; padding: 0; border: 0; }
+    .local-switch { min-height: 32px; padding: 3px 10px; }
     .form-grid > .span-2 { grid-column: 1 / -1; }
     .header-tools #invSearch { width: 100%; }
     .header-tools .primary-btn, .header-tools .export-btn { flex: 1 1 auto; }
-    .mfa-btn { padding: 8px 10px; font-size: 14px; }
     .chart-card { padding: 12px; }
     .chart-box { height: 260px; }
     .report-box { width: 100%; }

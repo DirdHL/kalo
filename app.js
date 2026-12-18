@@ -26,7 +26,6 @@ setupUI();
 const navButtons = document.querySelectorAll('[data-view]');
 const localLabel = document.getElementById('localLabel');
 const changeLocalBtn = document.getElementById('changeLocalBtn');
-const mfaSetupBtn = document.getElementById('mfaSetupBtn');
 const navStatsBtn = document.getElementById('navStatsBtn');
 const navMovBtn = document.getElementById('navMovBtn');
 const logoutBtn = document.getElementById('logoutBtn');
@@ -74,7 +73,6 @@ function actualizarCabecera() {
     changeLocalBtn?.classList.toggle('hidden', !esAdmin);
     navStatsBtn?.classList.toggle('hidden', !esAdmin);
     navMovBtn?.classList.toggle('hidden', !esAdmin);
-    mfaSetupBtn?.classList.toggle('hidden', !(state.perfil?.rol === 'admin' && state.mfaPendiente));
     document.title = local ? `Kalo | ${local.nombre}` : 'Kalo | Punto de venta';
 }
 
@@ -107,8 +105,6 @@ changeLocalBtn?.addEventListener('click', async () => {
     }
     auth.mostrarSelectorDeLocal();
 });
-
-mfaSetupBtn?.addEventListener('click', () => auth.activarMfa());
 
 logoutBtn?.addEventListener('click', async () => {
     const mensaje = state.cart.length > 0
