@@ -7,6 +7,7 @@ Esta carpeta guarda la seguridad de Kalo **dentro de la base de datos**. La app 
 - Las ventas y reembolsos se hacen con funciones que validan todo y se ejecutan completas o no se ejecutan: `registrar_venta`, `reembolsar_venta` y `crear_combo`.
 - Reembolsos: con `08`, solo el admin (oficina) reembolsa, cualquier venta y día; la vendedora ya no puede. Sin `08`, el cajero podía hacerlo hasta 15 minutos después de cobrar. Queda quién, cuándo y por qué.
 - Con `09`, cada venta por Yape / Plin guarda el **código de la operación**, y queda un **registro de compras y mermas** (tabla `movimientos_stock`) que solo ve el admin: cada mercadería que se suma al stock, cada merma (vencidos, dañados, agua para la cafetera) y cada cambio a mano del "Stock total", con quién y cuándo. Nadie escribe ese registro directo: lo llenan las funciones `registrar_compra`, `registrar_merma` y `anular_movimiento` (solo admin) y un trigger que anota los cambios a mano.
+- Con `11`, cada categoría creada puede tener **su propio emoji** (🍞 Panadería, 🍭 Golosinas…). Se elige al crearla y se cambia con el ✏️ de los filtros de Inventario. Lo ven todas las cajas; solo el admin lo cambia. Sin `11`, las categorías nuevas siguen con 🏷️.
 - Con `10`, la vendedora también usa el botón **Depurado** de Alertas de vencimiento, solo en su local: quita el lote y, si ya venció, descuenta lo que botó como merma "Vencido" (nunca más de lo que tenía el lote). Lo hace la función `depurar_lote`. Poner lotes y fechas de vencimiento sigue siendo solo del admin.
 
 | Archivo | Qué hace | Cuándo |
@@ -21,6 +22,7 @@ Esta carpeta guarda la seguridad de Kalo **dentro de la base de datos**. La app 
 | `08_solo_admin_reembolsa.sql` | Solo el admin reembolsa o anula ventas; la vendedora ya no puede, ni dentro de los 15 minutos | Cuando quieras que solo la oficina anule ventas. Si vuelves a ejecutar `01`, ejecuta `08` otra vez después |
 | `09_yape_compras_mermas.sql` | Código de Yape / Plin en cada venta; registro de compras y mermas (solo admin); botón Merma de la caja. Incluye lo de `06` y `08` | **Antes** de publicar la versión con "Compras y mermas". Si vuelves a ejecutar `01`, `06` u `08`, ejecuta `09` otra vez después |
 | `10_vendedoras_depuran_lotes.sql` | La vendedora puede usar "Depurado" en Alertas de vencimiento (quitar lotes de su local y descontar los vencidos como merma). No puede poner fechas | **Antes** de publicar la versión donde la vendedora ve "Depurado". Necesita `09` |
+| `11_iconos_categorias.sql` | Tabla `categorias_iconos`: el emoji de cada categoría creada. Todos la ven; solo el admin la cambia | Cuando quieras elegir emojis para las categorías. La app funciona sin ella (con 🏷️). Necesita `01` |
 | `usuarios.sql` | Ver, agregar o quitar cuentas | Cuando cambie el personal |
 | `diagnostico.sql` | Muestra estructura, políticas y cuentas (solo lectura) | Si algo falla |
 

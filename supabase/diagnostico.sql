@@ -10,7 +10,7 @@ select jsonb_pretty(jsonb_build_object(
                                                    'tipo', data_type, 'default', column_default)
                                 order by table_name, ordinal_position)
                  from information_schema.columns
-                where table_schema = 'public' and table_name in ('productos', 'ventas', 'combo_items', 'venta_items')),
+                where table_schema = 'public' and table_name in ('productos', 'ventas', 'combo_items', 'venta_items', 'categorias_iconos')),
   'politicas', (select jsonb_agg(jsonb_build_object('tabla', tablename, 'politica', policyname, 'operacion', cmd,
                                                     'roles', roles, 'using', qual, 'check', with_check))
                   from pg_policies where schemaname = 'public'),

@@ -159,7 +159,7 @@ export function setupPOS({ onSaleCompleted, onPricesChanged } = {}) {
     // Filtros de categoría: las de siempre + las que crearon las vendedoras en este local.
     function renderCategorias() {
         if (!posCategoryFilters) return;
-        const categorias = listaCategorias(state.globalProducts);
+        const categorias = listaCategorias(state.globalProducts, [], state.iconosCategoria);
         posCurrentCategory = categoriaVigente(posCurrentCategory, categorias);
         posCategoryFilters.innerHTML = htmlFiltrosCategoria(categorias, 'cat-filter-btn', posCurrentCategory);
     }

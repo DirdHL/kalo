@@ -14,6 +14,16 @@ export const CATEGORIAS_BASE = [
     { nombre: 'Otros', icono: '📦' }
 ];
 export const ICONO_CATEGORIA_NUEVA = '🏷️';
+// Para elegir al crear una categoría (todos se ven en Windows 10 y en celulares).
+export const ICONOS_CATEGORIA = [
+    '🏷️', '🥤', '🧃', '💧', '☕', '🍺', '🍷', '🥛', '🧀', '🥚',
+    '🍞', '🥐', '🍪', '🍫', '🍬', '🍭', '🍩', '🍰', '🍦', '🍿',
+    '🥜', '🍟', '🌭', '🥪', '🍕', '🍗', '🥩', '🍚', '🍝', '🥫',
+    '🍎', '🍌', '🍊', '🍋', '🍇', '🍓', '🍉', '🥑', '🥕', '🌽',
+    '🧼', '🧴', '🧻', '🧽', '🧹', '💊', '🍼', '🐶', '🐱', '🚬',
+    '✏️', '📒', '🎒', '🔋', '💡', '📱', '🎁', '🧸', '⚽', '🏐',
+    '🧊', '❄️', '🔥', '⭐', '🛒', '📦', '💰', '🎉', '🌸', '🏠'
+];
 // Adonde van los productos de una categoría que se elimina.
 export const CATEGORIA_POR_DEFECTO = 'Otros';
 export const MAX_LARGO_CATEGORIA = 30;
@@ -22,6 +32,19 @@ const RESERVADAS = ['Todos', CATEGORIA_COMBOS];
 // "Lácteos", "lacteos" y " LÁCTEOS " son la misma categoría.
 export function claveCategoria(texto) {
     return String(texto ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim().replace(/\s+/g, ' ').toLowerCase();
+}
+
+// Un emoji guardado que se puede mostrar (corto y sin caracteres de HTML).
+export function iconoValido(icono) {
+    return typeof icono === 'string' && icono.trim() !== '' && icono.length <= 16 && !/[<>&"'`\s]/.test(icono);
+}
+
+// Emoji de una categoría creada: el elegido (tabla categorias_iconos, SQL 11) o 🏷️.
+// "iconos" es un Map (o un objeto) de clave → emoji.
+export function iconoDeCategoria(nombre, iconos) {
+    const clave = claveCategoria(nombre);
+    const icono = typeof iconos?.get === 'function' ? iconos.get(clave) : iconos?.[clave];
+    return iconoValido(icono) ? icono : ICONO_CATEGORIA_NUEVA;
 }
 
 export function mismaCategoria(a, b) {
@@ -40,7 +63,8 @@ export function normalizarCategoria(texto) {
 }
 
 // Las de base (en su orden) + las que usan los productos del local, sin repetir y sin Combos.
-export function listaCategorias(productos = [], extras = []) {
+// Las creadas llevan su emoji (iconos: clave → emoji) o 🏷️.
+export function listaCategorias(productos = [], extras = [], iconos = null) {
     const fijas = new Set(CATEGORIAS_BASE.map(c => claveCategoria(c.nombre)));
     fijas.add(claveCategoria(CATEGORIA_COMBOS));
     // Si la misma categoría está escrita de varias formas, se muestra la que usan más
@@ -58,7 +82,7 @@ export function listaCategorias(productos = [], extras = []) {
     const nuevas = [...formas.values()].map(usos => {
         const [nombre] = [...usos.entries()]
             .sort((a, b) => b[1] - a[1] || mayuscula(b[0]) - mayuscula(a[0]) || a[0].localeCompare(b[0], 'es'))[0];
-        return { nombre, icono: ICONO_CATEGORIA_NUEVA, propia: true };
+        return { nombre, icono: iconoDeCategoria(nombre, iconos), propia: true };
     });
     nuevas.sort((a, b) => a.nombre.localeCompare(b.nombre, 'es', { sensitivity: 'base' }));
     return [...CATEGORIAS_BASE, ...nuevas];
@@ -76,13 +100,14 @@ export function esCategoriaBase(nombre) {
 }
 
 // Botones de filtro: Todos + categorías + Combos al final (con su color).
-// Con borrar: true, las categorías creadas por las vendedoras llevan una "×" para eliminarlas.
+// Con borrar: true (admin), las categorías creadas llevan "✏️" para cambiar su emoji y "×" para eliminarlas.
 export function htmlFiltrosCategoria(categorias, clase, activa = 'Todos', { borrar = false } = {}) {
     const boton = (valor, texto, extra = '') => {
         const activo = valor === 'Todos' ? activa === 'Todos' : mismaCategoria(valor, activa);
         return `<button type="button" class="${clase}${extra}${activo ? ' active' : ''}" data-cat="${escapeHtml(valor)}" aria-pressed="${activo}">${escapeHtml(texto)}</button>`;
     };
     const conBorrar = c => `<span class="cat-chip">${boton(c.nombre, `${c.icono} ${c.nombre}`)}`
+        + `<button type="button" class="cat-emoji-btn" data-emoji-cat="${escapeHtml(c.nombre)}" title="Cambiar el emoji de ${escapeHtml(c.nombre)}" aria-label="Cambiar el emoji de ${escapeHtml(c.nombre)}">✏️</button>`
         + `<button type="button" class="cat-delete-btn" data-borrar-cat="${escapeHtml(c.nombre)}" title="Eliminar categoría ${escapeHtml(c.nombre)}" aria-label="Eliminar categoría ${escapeHtml(c.nombre)}">×</button></span>`;
     return [
         boton('Todos', 'Todos'),

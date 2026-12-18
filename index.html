@@ -707,6 +707,25 @@
         </div>
     </div>
 
+    <!-- Nueva categoría (nombre y emoji) o cambiar el emoji de una creada -->
+    <div class="modal-overlay hidden" id="categoriaModal" role="dialog" aria-modal="true" aria-labelledby="categoriaModalTitle">
+        <div class="modal categoria-modal">
+            <h2 id="categoriaModalTitle" class="modal-title">Nueva categoría</h2>
+            <div class="input-group" id="categoriaNombreGroup">
+                <label for="categoriaNombreInput">Nombre</label>
+                <input type="text" id="categoriaNombreInput" class="styled-input" maxlength="30" placeholder="Ej. Golosinas, Panadería" autocomplete="off">
+            </div>
+            <span class="field-label">Emoji</span>
+            <div id="categoriaEmojiGrid" class="emoji-grid" role="group" aria-label="Elige el emoji de la categoría"></div>
+            <p class="categoria-preview">Así se verá: <strong id="categoriaPreview">🏷️ Nueva categoría</strong></p>
+            <p id="categoriaStatusMsg" class="form-status" role="status"></p>
+            <div class="modal-actions">
+                <button type="button" id="categoriaCancelBtn" class="secondary-btn">Cancelar</button>
+                <button type="button" id="categoriaSaveBtn" class="primary-btn">Crear categoría</button>
+            </div>
+        </div>
+    </div>
+
     <!-- Diálogos de alerta, confirmación y texto -->
     <div id="customDialogOverlay" class="modal-overlay hidden dialog-overlay" role="alertdialog" aria-modal="true" aria-labelledby="customDialogTitle" aria-describedby="customDialogMessage">
         <div class="modal dialog-box">

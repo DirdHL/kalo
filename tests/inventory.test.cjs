@@ -16,7 +16,9 @@ const INV_IDS = ['productModal', 'productModalTitle', 'openModalBtn', 'closeModa
     'paginationInfo', 'alertsBadge', 'alertsList', 'comboRealSalePrice', 'comboRealCost', 'comboNetProfit',
     'imageUploadFile', 'imageUploadName', 'imageUploadPreview', 'imageUploadBtn', 'imageUploadMsg', 'exportInvBtn',
     'stockAddGroup', 'stockLlegaron', 'stockLlegaronHint', 'invCategoryFilters', 'comboProductSearch', 'comboNoResults',
-    'comboChosenCount', 'comboModalTitle', 'comboReplaceNote'];
+    'comboChosenCount', 'comboModalTitle', 'comboReplaceNote', 'categoriaModal', 'categoriaModalTitle',
+    'categoriaNombreGroup', 'categoriaNombreInput', 'categoriaEmojiGrid', 'categoriaPreview', 'categoriaStatusMsg',
+    'categoriaCancelBtn', 'categoriaSaveBtn'];
 const XSS = '<img src=x onerror=alert(1)>';
 
 const row = (id, overrides = {}) => ({ id, nombre: `Producto ${id}`, categoria: 'Bebidas', codigo: null, precio_compra: 1, precio_venta: 2, stock: 5, alerta_stock: null, lotes: null, local: 'LAS BRISAS', activo: true, ...overrides });
@@ -605,17 +607,40 @@ test('el campo de mercadería no aparece al crear un producto ni en un combo', a
     assert.equal(t.ids.stockLlegaron.disabled, true);
 });
 
+// La ventana de categoría queda abierta hasta que se toca un botón: el cambio del selector
+// se espera después de llenarla.
+const esperar = () => new Promise(resolve => setImmediate(resolve));
+const tocarEmoji = (t, emoji) => t.ids.categoriaEmojiGrid.dispatch('click', {
+    target: { closest: sel => (sel === '.emoji-btn' ? { getAttribute: () => emoji } : null) }
+});
+async function nuevaCategoria(t, nombre, emoji = null) {
+    t.ids.categoria.value = '__nueva__';
+    const cambio = t.ids.categoria.dispatch('change');
+    await esperar();
+    assert.equal(t.ids.categoriaModal.classList.contains('hidden'), false, 'se abre la ventana');
+    if (nombre === null) {
+        await t.ids.categoriaCancelBtn.click();
+    } else {
+        t.ids.categoriaNombreInput.value = nombre;
+        await t.ids.categoriaNombreInput.dispatch('input');
+        if (emoji) await tocarEmoji(t, emoji);
+        await t.ids.categoriaSaveBtn.click();
+    }
+    await esperar();
+    return cambio;
+}
+
 test('crear una categoría nueva desde el formulario y verla en los filtros', async () => {
-    let respuesta = '  golosinas ';
-    const t = setupInventory({ products: [row(1, { categoria: 'Bebidas' })], nube: { customPrompt: async () => respuesta } });
+    const t = setupInventory({ products: [row(1, { categoria: 'Bebidas' })] });
     await t.inv.loadProducts();
     await t.ids.openModalBtn.click();
     assert.match(t.ids.categoria.innerHTML, /value="__nueva__">➕ Nueva categoría…/);
 
-    t.ids.categoria.value = '__nueva__';
-    await t.ids.categoria.dispatch('change');
+    await nuevaCategoria(t, '  golosinas ');
+    assert.equal(t.ids.categoriaModal.classList.contains('hidden'), true);
     assert.equal(t.ids.categoria.value, 'Golosinas', 'se limpia y empieza con mayúscula');
-    assert.match(t.ids.categoria.innerHTML, /value="Golosinas">🏷️ Golosinas/);
+    assert.match(t.ids.categoria.innerHTML, /value="Golosinas">🏷️ Golosinas/, 'sin elegir emoji queda 🏷️');
+    assert.equal((t.supabase.db.categorias_iconos || []).length, 0, 'y no se guarda nada');
     t.ids.productName.value = 'Chupetín';
     await t.save();
     const guardado = t.supabase.db.productos.find(p => p.nombre === 'Chupetín');
@@ -628,29 +653,115 @@ test('crear una categoría nueva desde el formulario y verla en los filtros', as
     assert.deepEqual(plain(t.state.invFilteredProducts.map(p => p.nombre)), ['Chupetín']);
 
     // Escribir una que ya existe (con otras mayúsculas o sin tilde) elige la existente.
-    respuesta = 'lacteos';
-    t.ids.categoria.value = '__nueva__';
-    await t.ids.categoria.dispatch('change');
+    await nuevaCategoria(t, 'lacteos');
     assert.equal(t.ids.categoria.value, 'Lácteos');
 });
 
-test('nombres de categoría no válidos o cancelar vuelven a la que estaba', async () => {
+test('al crear una categoría se elige su emoji: se guarda para todas las cajas', async () => {
+    const t = setupInventory({ products: [row(1, { categoria: 'Golosinas' })] });
+    await t.inv.loadProducts();
+    await t.ids.openModalBtn.click();
+    t.ids.categoria.value = '__nueva__';
+    const cambio = t.ids.categoria.dispatch('change');
+    await esperar();
+    assert.equal(t.ids.categoriaModalTitle.textContent, 'Nueva categoría');
+    assert.equal(t.ids.categoriaNombreGroup.classList.contains('hidden'), false);
+    const emojis = t.ids.categoriaEmojiGrid.innerHTML.match(/data-emoji="[^"]+"/g);
+    assert.equal(emojis.length, categorias().ICONOS_CATEGORIA.length, 'muestra todos los emojis');
+    t.ids.categoriaNombreInput.value = 'panadería';
+    await t.ids.categoriaNombreInput.dispatch('input');
+    await tocarEmoji(t, '🍞');
+    assert.equal(t.ids.categoriaPreview.textContent, '🍞 Panadería');
+    await tocarEmoji(t, '<script>');
+    assert.equal(t.ids.categoriaPreview.textContent, '🍞 Panadería', 'solo emojis de la lista');
+    await t.ids.categoriaSaveBtn.click();
+    await cambio;
+
+    const guardar = t.supabase.calls.find(c => c.table === 'categorias_iconos' && c.op === 'upsert');
+    assert.deepEqual(plain(guardar.payload), { clave: 'panaderia', icono: '🍞' });
+    assert.equal(guardar.onConflict, 'clave');
+    assert.equal(t.ids.categoria.value, 'Panadería');
+    assert.match(t.ids.categoria.innerHTML, /value="Panadería">🍞 Panadería/);
+
+    // Escribir una que ya existe sin elegir emoji no le quita el suyo; elegir uno se lo cambia.
+    t.supabase.db.categorias_iconos.push({ clave: 'golosinas', icono: '🍭' });
+    await t.inv.loadProducts();
+    await nuevaCategoria(t, 'GOLOSINAS');
+    assert.equal(t.supabase.db.categorias_iconos.find(f => f.clave === 'golosinas').icono, '🍭');
+    assert.match(t.ids.categoria.innerHTML, /value="Golosinas">🍭 Golosinas/);
+    await nuevaCategoria(t, 'golosinas', '🍬');
+    assert.equal(t.supabase.db.categorias_iconos.find(f => f.clave === 'golosinas').icono, '🍬');
+    assert.match(t.ids.invCategoryFilters.innerHTML, />🍬 Golosinas</);
+
+    // Las de siempre no cambian de emoji.
+    await nuevaCategoria(t, 'bebidas', '🍺');
+    assert.equal(t.ids.categoria.value, 'Bebidas');
+    assert.equal(t.supabase.db.categorias_iconos.some(f => f.clave === 'bebidas'), false);
+});
+
+test('nombres de categoría no válidos se avisan en la ventana; cancelar vuelve a la que estaba', async () => {
     for (const malo of ['x', 'Todos', 'combos', '!!!', 'a'.repeat(31)]) {
-        const t = setupInventory({ products: [row(1)], nube: { customPrompt: async () => malo } });
+        const t = setupInventory({ products: [row(1)] });
         await t.inv.loadProducts();
         t.inv.abrirModalEdicion(t.state.globalProducts[0]);
         t.ids.categoria.value = '__nueva__';
-        await t.ids.categoria.dispatch('change');
+        const cambio = t.ids.categoria.dispatch('change');
+        await esperar();
+        t.ids.categoriaNombreInput.value = malo;
+        await t.ids.categoriaSaveBtn.click();
+        assert.match(t.ids.categoriaStatusMsg.textContent, /Escribe un nombre de 2 a 30 letras/, `"${malo}"`);
+        assert.equal(t.ids.categoriaModal.classList.contains('hidden'), false, 'la ventana sigue abierta para corregir');
+        await t.ids.categoriaCancelBtn.click();
+        await cambio;
         assert.equal(t.ids.categoria.value, 'Bebidas', `"${malo}"`);
-        assert.match(t.alerts[0], /Escribe un nombre de 2 a 30 letras/);
     }
-    const cancela = setupInventory({ products: [row(1, { categoria: 'Snacks' })], nube: { customPrompt: async () => null } });
+    const cancela = setupInventory({ products: [row(1, { categoria: 'Snacks' })] });
     await cancela.inv.loadProducts();
     cancela.inv.abrirModalEdicion(cancela.state.globalProducts[0]);
-    cancela.ids.categoria.value = '__nueva__';
-    await cancela.ids.categoria.dispatch('change');
+    await nuevaCategoria(cancela, null);
     assert.equal(cancela.ids.categoria.value, 'Snacks');
+    assert.equal(cancela.ids.categoriaModal.classList.contains('hidden'), true);
     assert.equal(cancela.alerts.length, 0);
+});
+
+test('sin el SQL 11 la categoría se crea igual con 🏷️ y avisa que el emoji no se guardó', async () => {
+    const faltaTabla = { data: null, error: { code: 'PGRST205', message: "Could not find the table 'public.categorias_iconos' in the schema cache" } };
+    const t = setupInventory({ products: [row(1)], fail: { categorias_iconos: () => faltaTabla } });
+    assert.equal(await t.inv.loadProducts(), true, 'los productos cargan aunque falte la tabla');
+    await t.ids.openModalBtn.click();
+    await nuevaCategoria(t, 'Panadería', '🍞');
+    assert.equal(t.ids.categoria.value, 'Panadería');
+    assert.match(t.ids.categoria.innerHTML, /value="Panadería">🏷️ Panadería/);
+    assert.match(t.toasts.at(-1).message, /No se guardó el emoji: falta una actualización de la base de datos \(11_iconos_categorias\.sql\)/);
+});
+
+test('✏️ en los filtros cambia el emoji de una categoría creada (solo admin)', async () => {
+    const t = setupInventory({ products: [row(1, { categoria: 'Golosinas' }), row(2, { categoria: 'Bebidas' })], comboItems: [] });
+    t.supabase.db.categorias_iconos = [{ clave: 'golosinas', icono: '🍭' }, { clave: 'rara', icono: '<b>x</b>' }];
+    await t.inv.loadProducts();
+    const filtros = t.ids.invCategoryFilters.innerHTML;
+    assert.match(filtros, /data-cat="Golosinas"[^>]*>🍭 Golosinas<\/button><button type="button" class="cat-emoji-btn" data-emoji-cat="Golosinas"/);
+    assert.doesNotMatch(filtros, /data-emoji-cat="Bebidas"/, 'las de siempre no se cambian');
+    assert.equal(t.state.iconosCategoria.has('rara'), false, 'un emoji guardado con HTML no se usa');
+
+    const abrir = t.ids.invCategoryFilters.dispatch('click', { target: { closest: sel => (sel === '.cat-emoji-btn' ? { getAttribute: () => 'Golosinas' } : null) } });
+    await esperar();
+    assert.equal(t.ids.categoriaModalTitle.textContent, 'Emoji de "Golosinas"');
+    assert.equal(t.ids.categoriaNombreGroup.classList.contains('hidden'), true, 'solo el emoji, el nombre no cambia');
+    assert.equal(t.ids.categoriaPreview.textContent, '🍭 Golosinas');
+    await tocarEmoji(t, '🍬');
+    await t.ids.categoriaSaveBtn.click();
+    await abrir;
+    assert.equal(t.supabase.db.categorias_iconos.find(f => f.clave === 'golosinas').icono, '🍬');
+    assert.match(t.ids.invCategoryFilters.innerHTML, />🍬 Golosinas</);
+    assert.match(t.toasts.at(-1).message, /Listo: 🍬 Golosinas/);
+    assert.deepEqual(plain(t.loaded.at(-1).map(p => p.id)), [2, 1], 'la caja vuelve a pintar sus filtros');
+
+    const vendedora = setupInventory({ products: [row(1, { categoria: 'Golosinas' })], perfil: { rol: 'cajero', local: 'LAS BRISAS', esAdmin: false } });
+    await vendedora.inv.loadProducts();
+    assert.doesNotMatch(vendedora.ids.invCategoryFilters.innerHTML, /cat-emoji-btn|cat-delete-btn/);
+    await vendedora.ids.invCategoryFilters.dispatch('click', { target: { closest: sel => (sel === '.cat-emoji-btn' ? { getAttribute: () => 'Golosinas' } : null) } });
+    assert.equal(vendedora.ids.categoriaModalTitle.textContent, '', 'a la vendedora no se le abre la ventana');
 });
 
 test('una categoría con HTML se muestra como texto en filtros y selector', async () => {
@@ -674,7 +785,7 @@ test('eliminar una categoría creada: sus productos pasan a "Otros" y no se borr
     ] });
     await t.inv.loadProducts();
     const filtros = t.ids.invCategoryFilters.innerHTML;
-    assert.match(filtros, /<span class="cat-chip"><button[^>]*data-cat="Golosinas"[^>]*>🏷️ Golosinas<\/button><button type="button" class="cat-delete-btn" data-borrar-cat="Golosinas"/);
+    assert.match(filtros, /<span class="cat-chip"><button[^>]*data-cat="Golosinas"[^>]*>🏷️ Golosinas<\/button><button type="button" class="cat-emoji-btn"[^>]*>✏️<\/button><button type="button" class="cat-delete-btn" data-borrar-cat="Golosinas"/);
     assert.doesNotMatch(filtros, /data-borrar-cat="Bebidas"|data-borrar-cat="Otros"|data-borrar-cat="Combos"/, 'las de siempre no se pueden eliminar');
 
     await t.ids.invCategoryFilters.dispatch('click', { target: { closest: sel => (sel === '.inv-filter-btn' ? { getAttribute: () => 'Golosinas' } : null) } });
@@ -893,4 +1004,30 @@ test('la vendedora no ve "Depurado" en otro local ni sin perfil', async () => {
         await clickDepurar(t, 1, 0);
         assert.equal(t.supabase.rpcCalls.length, 0, JSON.stringify(perfil));
     }
+});
+
+// --- Reglas del SQL 11 ---
+test('el SQL 11 guarda los emojis: todos los ven, solo el admin los cambia, y usa la misma clave que la app', () => {
+    const sql = require('node:fs').readFileSync(require('node:path').join(__dirname, '..', 'supabase', '11_iconos_categorias.sql'), 'utf8');
+    assert.match(sql, /create table if not exists public\.categorias_iconos \(\s*clave text primary key,/);
+    assert.match(sql, /alter table public\.categorias_iconos enable row level security;/);
+    assert.match(sql, /revoke all on public\.categorias_iconos from anon;/);
+    assert.match(sql, /for select to authenticated\s+using \(\(select public\.kalo_rol\(\)\) in \('admin', 'cajero'\)\);/);
+    for (const operacion of ['insert', 'update', 'delete']) {
+        const politica = sql.slice(sql.indexOf(`for ${operacion} to authenticated`));
+        assert.match(politica.slice(0, politica.indexOf(';')), /kalo_es_admin\(\)/, `${operacion}: solo admin`);
+    }
+    assert.doesNotMatch(sql, /drop table/i, 'ejecutarlo otra vez no borra los emojis');
+    // La app no guarda nada que la base rechazaría.
+    const c = categorias();
+    for (const icono of c.ICONOS_CATEGORIA) {
+        assert.ok(c.iconoValido(icono) && [...icono].length <= 16 && !/[<>&"'`\s]/.test(icono), icono);
+    }
+    assert.equal(new Set(c.ICONOS_CATEGORIA).size, c.ICONOS_CATEGORIA.length, 'sin repetidos');
+    assert.equal(c.ICONOS_CATEGORIA[0], c.ICONO_CATEGORIA_NUEVA);
+    for (const nombre of ['Panadería', '  Útiles   escolares ', 'NIÑOS']) {
+        const clave = c.claveCategoria(nombre);
+        assert.equal(clave, clave.trim().toLowerCase(), 'cumple "clave = lower(btrim(clave))"');
+    }
+    assert.match(require('node:fs').readFileSync(require('node:path').join(__dirname, '..', 'supabase', 'LEEME.md'), 'utf8'), /`11_iconos_categorias\.sql`/);
 });

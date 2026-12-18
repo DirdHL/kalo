@@ -3,8 +3,8 @@ import { state } from "./state.js";
 import { AVAILABLE_IMAGES, resolveImage, CATEGORIA_COMBOS, PREFIJO_NUBE, urlImagenNube, etiquetaImagen } from "./constants.js";
 import { listarImagenesNube, subirImagenNube, borrarImagenNube, nombreArchivoImagen } from "./imagenes.js";
 import { customAlert, customConfirm, customPrompt, showToast } from "./ui.js";
-import { listaCategorias, mismaCategoria, categoriaVigente, htmlFiltrosCategoria, normalizarCategoria, esCategoriaBase, MAX_LARGO_CATEGORIA, CATEGORIA_POR_DEFECTO } from "./categorias.js";
-import { escapeHtml, formatMoney, describeError, fetchAll, estadoVencimiento, parseLocalDate, descargarArchivo, funcionFaltante, coincideBusqueda } from "./utils.js";
+import { listaCategorias, mismaCategoria, categoriaVigente, htmlFiltrosCategoria, normalizarCategoria, esCategoriaBase, MAX_LARGO_CATEGORIA, CATEGORIA_POR_DEFECTO, ICONOS_CATEGORIA, ICONO_CATEGORIA_NUEVA, iconoValido, iconoDeCategoria, claveCategoria } from "./categorias.js";
+import { escapeHtml, formatMoney, describeError, fetchAll, estadoVencimiento, parseLocalDate, descargarArchivo, funcionFaltante, tablaFaltante, coincideBusqueda } from "./utils.js";
 import { filasInventario, construirExcelInventario, nombreArchivoInventario } from "./inventario-excel.js";
 
 // ExcelJS es pesado: se carga solo al descargar.
@@ -765,17 +765,30 @@ export function setupInventory({ onProductsLoaded, loadExcel = cargarExcel, desc
 
     saveComboBtn?.addEventListener('click', guardarCombo);
 
+    // Emojis de las categorías creadas (SQL 11). Sin esa tabla quedan con 🏷️;
+    // si falla la red, se mantienen los que ya había (null).
+    async function leerIconosCategorias() {
+        try {
+            const { data, error } = await supabase.from('categorias_iconos').select('clave, icono');
+            if (error) return tablaFaltante(error) ? new Map() : null;
+            return new Map((data || []).filter(f => f?.clave && iconoValido(f.icono)).map(f => [String(f.clave), f.icono]));
+        } catch {
+            return null;
+        }
+    }
+
     // --- CARGA DE PRODUCTOS ---
     // Devuelve true si quedaron cargados los productos del local actual.
     async function loadProducts() {
         const local = state.currentLocal;
         if (!local) return false;
         try {
-            const [rows, comboRows] = await Promise.all([
+            const [rows, comboRows, iconos] = await Promise.all([
                 fetchAll(() => supabase.from('productos').select('*')
                     .eq('local', local).eq('activo', true).order('id', { ascending: false })),
                 fetchAll(() => supabase.from('combo_items').select('combo_id, producto_id, cantidad')
-                    .order('combo_id').order('producto_id'))
+                    .order('combo_id').order('producto_id')),
+                leerIconosCategorias()
             ]);
             if (local !== state.currentLocal) return false; // se cambió de local mientras cargaba
 
@@ -791,6 +804,7 @@ export function setupInventory({ onProductsLoaded, loadExcel = cargarExcel, desc
 
             state.globalProducts = products;
             state.combos = combos;
+            if (iconos) state.iconosCategoria = iconos;
             renderFiltrosInventario();
             filterInventoryProducts();
             checkAlerts();
@@ -1055,7 +1069,7 @@ export function setupInventory({ onProductsLoaded, loadExcel = cargarExcel, desc
     // Filtros: las de siempre + las que usan los productos de este local.
     function renderFiltrosInventario() {
         if (!invCategoryFilters) return;
-        const categorias = listaCategorias(state.globalProducts);
+        const categorias = listaCategorias(state.globalProducts, [], state.iconosCategoria);
         invCategoria = categoriaVigente(invCategoria, categorias);
         invCategoryFilters.innerHTML = htmlFiltrosCategoria(categorias, 'inv-filter-btn', invCategoria, { borrar: puedeEditar() });
     }
@@ -1088,6 +1102,8 @@ export function setupInventory({ onProductsLoaded, loadExcel = cargarExcel, desc
     }
 
     invCategoryFilters?.addEventListener('click', event => {
+        const emoji = event.target.closest?.('.cat-emoji-btn');
+        if (emoji) return cambiarEmojiCategoria(emoji.getAttribute('data-emoji-cat'));
         const borrar = event.target.closest?.('.cat-delete-btn');
         if (borrar) return eliminarCategoria(borrar.getAttribute('data-borrar-cat'));
         const boton = event.target.closest?.('.inv-filter-btn');
@@ -1103,7 +1119,7 @@ export function setupInventory({ onProductsLoaded, loadExcel = cargarExcel, desc
     const OPCION_NUEVA = '__nueva__';
     function renderSelectCategorias(valor) {
         if (!categoriaInput) return;
-        const categorias = listaCategorias(state.globalProducts, [...categoriasCreadas, valor]);
+        const categorias = listaCategorias(state.globalProducts, [...categoriasCreadas, valor], state.iconosCategoria);
         const opcion = (v, texto) => `<option value="${escapeHtml(v)}">${escapeHtml(texto)}</option>`;
         const conCombos = mismaCategoria(valor, CATEGORIA_COMBOS);
         categoriaInput.innerHTML = [
@@ -1116,24 +1132,152 @@ export function setupInventory({ onProductsLoaded, loadExcel = cargarExcel, desc
         categoriaPrevia = categoriaInput.value;
     }
 
-    async function crearCategoria() {
-        const texto = await customPrompt(
-            `Escribe el nombre de la nueva categoría (ej. Golosinas, Panadería). Máximo ${MAX_LARGO_CATEGORIA} letras.`,
-            'Nueva categoría', '🏷️', 'Ej. Golosinas');
-        if (texto === null) {
-            renderSelectCategorias(categoriaPrevia);
+    // --- VENTANA DE CATEGORÍA: nombre y emoji (crear) o solo el emoji (✏️ en los filtros) ---
+    const categoriaModal = document.getElementById('categoriaModal');
+    const categoriaModalTitle = document.getElementById('categoriaModalTitle');
+    const categoriaNombreGroup = document.getElementById('categoriaNombreGroup');
+    const categoriaNombreInput = document.getElementById('categoriaNombreInput');
+    const categoriaEmojiGrid = document.getElementById('categoriaEmojiGrid');
+    const categoriaPreview = document.getElementById('categoriaPreview');
+    const categoriaStatusMsg = document.getElementById('categoriaStatusMsg');
+    const categoriaCancelBtn = document.getElementById('categoriaCancelBtn');
+    const categoriaSaveBtn = document.getElementById('categoriaSaveBtn');
+    // Mientras está abierta: { editar: nombre o null, icono, elegido: si tocaron un emoji, resolver }
+    let ventanaCategoria = null;
+
+    // Devuelve { nombre, icono } o null si se canceló. Al crear, icono es null si no eligieron
+    // ninguno (así, escribir una que ya existe no le quita su emoji).
+    function abrirVentanaCategoria(editar = null) {
+        return new Promise(resolve => {
+            ventanaCategoria?.resolver(null);
+            const icono = editar ? iconoDeCategoria(editar, state.iconosCategoria) : ICONO_CATEGORIA_NUEVA;
+            ventanaCategoria = { editar, icono, elegido: false, resolver: resolve };
+            if (categoriaModalTitle) categoriaModalTitle.textContent = editar ? `Emoji de "${editar}"` : 'Nueva categoría';
+            categoriaNombreGroup?.classList.toggle('hidden', Boolean(editar));
+            if (categoriaNombreInput) categoriaNombreInput.value = '';
+            if (categoriaSaveBtn) categoriaSaveBtn.textContent = editar ? 'Guardar' : 'Crear categoría';
+            if (categoriaStatusMsg) categoriaStatusMsg.textContent = '';
+            if (categoriaEmojiGrid) {
+                categoriaEmojiGrid.innerHTML = ICONOS_CATEGORIA.map(e => `<button type="button" class="emoji-btn" data-emoji="${escapeHtml(e)}" aria-pressed="false" aria-label="Emoji ${escapeHtml(e)}">${escapeHtml(e)}</button>`).join('');
+            }
+            marcarEmojiElegido();
+            categoriaModal?.classList.remove('hidden');
+            setTimeout(() => (editar ? categoriaSaveBtn : categoriaNombreInput)?.focus?.(), 50);
+        });
+    }
+
+    function cerrarVentanaCategoria(resultado) {
+        const abierta = ventanaCategoria;
+        ventanaCategoria = null;
+        categoriaModal?.classList.add('hidden');
+        abierta?.resolver(resultado);
+    }
+
+    // Marca el emoji elegido y muestra cómo quedará (si escriben una que ya existe, con el suyo).
+    function marcarEmojiElegido() {
+        if (!ventanaCategoria) return;
+        const { editar, elegido } = ventanaCategoria;
+        const escrito = editar || normalizarCategoria(categoriaNombreInput?.value);
+        const existente = escrito && listaCategorias(state.globalProducts, categoriasCreadas, state.iconosCategoria)
+            .find(c => mismaCategoria(c.nombre, escrito));
+        // Las de siempre (Bebidas, Snacks…) no cambian de emoji.
+        const fija = existente && !existente.propia;
+        const icono = fija || (existente && !elegido && !editar) ? existente.icono : ventanaCategoria.icono;
+        for (const boton of categoriaEmojiGrid?.querySelectorAll?.('.emoji-btn') || []) {
+            const marcado = boton.getAttribute('data-emoji') === icono;
+            boton.classList.toggle('is-selected', marcado);
+            boton.setAttribute('aria-pressed', String(marcado));
+        }
+        if (categoriaPreview) categoriaPreview.textContent = `${icono} ${existente ? existente.nombre : escrito || 'Nueva categoría'}`;
+    }
+
+    function confirmarVentanaCategoria() {
+        if (!ventanaCategoria) return;
+        const { editar, icono, elegido } = ventanaCategoria;
+        if (editar) {
+            cerrarVentanaCategoria({ nombre: editar, icono });
             return;
         }
-        const nombre = normalizarCategoria(texto);
+        const nombre = normalizarCategoria(categoriaNombreInput?.value);
         if (!nombre) {
-            await customAlert(`Escribe un nombre de 2 a ${MAX_LARGO_CATEGORIA} letras (no puede ser "Todos" ni "Combos").`, 'Nombre no válido', '⚠️');
+            if (categoriaStatusMsg) categoriaStatusMsg.textContent = `Escribe un nombre de 2 a ${MAX_LARGO_CATEGORIA} letras (no puede ser "Todos" ni "Combos").`;
+            categoriaNombreInput?.focus?.();
+            return;
+        }
+        cerrarVentanaCategoria({ nombre, icono: elegido ? icono : null });
+    }
+
+    categoriaEmojiGrid?.addEventListener('click', event => {
+        const boton = event.target.closest?.('.emoji-btn');
+        const icono = boton?.getAttribute('data-emoji');
+        if (!ventanaCategoria || !ICONOS_CATEGORIA.includes(icono)) return;
+        ventanaCategoria.icono = icono;
+        ventanaCategoria.elegido = true;
+        marcarEmojiElegido();
+    });
+    categoriaNombreInput?.addEventListener('input', marcarEmojiElegido);
+    categoriaNombreInput?.addEventListener('keydown', event => {
+        if (event.key !== 'Enter') return;
+        event.preventDefault?.();
+        confirmarVentanaCategoria();
+    });
+    categoriaSaveBtn?.addEventListener('click', confirmarVentanaCategoria);
+    categoriaCancelBtn?.addEventListener('click', () => cerrarVentanaCategoria(null));
+    categoriaModal?.addEventListener('keydown', event => {
+        if (event.key === 'Escape') cerrarVentanaCategoria(null);
+    });
+
+    // Guarda el emoji de una categoría creada: lo ven todas las cajas. true si quedó guardado.
+    async function guardarIconoCategoria(nombre, icono) {
+        if (!puedeEditar() || esCategoriaBase(nombre) || !iconoValido(icono)) return false;
+        if (iconoDeCategoria(nombre, state.iconosCategoria) === icono) return true;
+        const clave = claveCategoria(nombre);
+        try {
+            const { error } = await supabase.from('categorias_iconos').upsert({ clave, icono }, { onConflict: 'clave' });
+            if (error) throw error;
+        } catch (error) {
+            const motivo = tablaFaltante(error)
+                ? 'falta una actualización de la base de datos (11_iconos_categorias.sql).'
+                : describeError(error);
+            showToast(`No se guardó el emoji: ${motivo}`, 'warning', 7000);
+            return false;
+        }
+        const iconos = new Map(state.iconosCategoria || []);
+        iconos.set(clave, icono);
+        state.iconosCategoria = iconos;
+        return true;
+    }
+
+    async function crearCategoria() {
+        const elegida = await abrirVentanaCategoria();
+        if (!elegida) {
             renderSelectCategorias(categoriaPrevia);
             return;
         }
         // Si ya existe (aunque esté escrita distinto), se usa esa.
-        const existente = listaCategorias(state.globalProducts, categoriasCreadas).find(c => mismaCategoria(c.nombre, nombre));
+        const existente = listaCategorias(state.globalProducts, categoriasCreadas, state.iconosCategoria)
+            .find(c => mismaCategoria(c.nombre, elegida.nombre));
+        const nombre = existente ? existente.nombre : elegida.nombre;
         if (!existente) categoriasCreadas = [...categoriasCreadas, nombre];
-        renderSelectCategorias(existente ? existente.nombre : nombre);
+        if (elegida.icono && await guardarIconoCategoria(nombre, elegida.icono) && existente) renderFiltrosInventario();
+        renderSelectCategorias(nombre);
+    }
+
+    // ✏️ en los filtros (admin): cambiar el emoji de una categoría creada.
+    let cambiandoEmoji = false;
+    async function cambiarEmojiCategoria(nombre) {
+        if (!puedeEditar() || !nombre || esCategoriaBase(nombre) || cambiandoEmoji) return;
+        cambiandoEmoji = true;
+        try {
+            const elegida = await abrirVentanaCategoria(nombre);
+            if (!elegida || iconoDeCategoria(nombre, state.iconosCategoria) === elegida.icono) return;
+            if (await guardarIconoCategoria(nombre, elegida.icono)) {
+                showToast(`Listo: ${elegida.icono} ${nombre}`, 'success');
+                await loadProducts();   // filtros de Inventario y de la caja con el emoji nuevo
+            }
+        } finally {
+            cambiandoEmoji = false;
+        }
     }
 
     categoriaInput?.addEventListener('change', () => {

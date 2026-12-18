@@ -97,6 +97,12 @@ export function describeError(error) {
 }
 
 // La base de datos no tiene esa función (falta ejecutar un SQL en Supabase).
+// La tabla todavía no existe en la base (falta ejecutar su SQL).
+export function tablaFaltante(error) {
+    return ['PGRST205', '42P01'].includes(String(error?.code || ''))
+        || /schema cache|does not exist/i.test(String(error?.message || ''));
+}
+
 export function funcionFaltante(error) {
     return String(error?.code || '') === 'PGRST202' || /Could not find the function/i.test(String(error?.message || ''));
 }

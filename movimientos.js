@@ -7,7 +7,7 @@ import { state } from "./state.js";
 import { customAlert, customConfirm, customPrompt, showToast } from "./ui.js";
 import { localPorId } from "./constants.js";
 import { COLOR, NOMBRES_MESES, fechaExcel } from "./reporte.js";
-import { escapeHtml, formatMoney, describeError, fetchAll, monthRange, toMonthInputValue, nombreCorto, descargarArchivo, funcionFaltante, resumirMovimientos, detalleMovimiento, COLUMNAS_MOVIMIENTOS } from "./utils.js";
+import { escapeHtml, formatMoney, describeError, fetchAll, monthRange, toMonthInputValue, nombreCorto, descargarArchivo, funcionFaltante, tablaFaltante, resumirMovimientos, detalleMovimiento, COLUMNAS_MOVIMIENTOS } from "./utils.js";
 
 // ExcelJS es pesado: se carga solo al descargar.
 const cargarExcel = () => import('exceljs');
@@ -22,9 +22,6 @@ const nombreMes = mes => {
     const [anio, numero] = String(mes).split('-').map(Number);
     return `${NOMBRES_MESES[numero - 1]} ${anio}`;
 };
-// La tabla todavía no existe en la base (falta ejecutar 09).
-const tablaFaltante = error => ['PGRST205', '42P01'].includes(String(error?.code || ''))
-    || /schema cache|does not exist/i.test(String(error?.message || ''));
 const mensajeError = error => (tablaFaltante(error) || funcionFaltante(error) ? FALTA_09 : describeError(error));
 
 export function nombreArchivoMovimientos(local, mes) {

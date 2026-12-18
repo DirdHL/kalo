@@ -5,6 +5,7 @@ export const state = {
     currentLocal: null,      // 'LAS BRISAS' | 'LOS PINOS' | 'EL POLIDEPORTIVO'
     globalProducts: [],
     combos: new Map(),       // id del combo (texto) → [{ producto_id, cantidad }]
+    iconosCategoria: new Map(), // clave de la categoría → emoji elegido (SQL 11)
     invFilteredProducts: [],
     invCurrentPage: 1,
     invItemsPerPage: 999999, // el inventario muestra todos los productos (preferencia del negocio)
@@ -17,6 +18,7 @@ export function resetSessionState() {
     state.currentLocal = null;
     state.globalProducts = [];
     state.combos = new Map();
+    state.iconosCategoria = new Map();
     state.invFilteredProducts = [];
     state.invCurrentPage = 1;
     state.cart = [];

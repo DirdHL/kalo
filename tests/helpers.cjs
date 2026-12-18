@@ -129,6 +129,14 @@ function fakeSupabase({ tables = {}, rpc = {}, fail = {} } = {}) {
             if (op === 'is') return value === null ? row[key] == null : row[key] === value;
             return true;
         });
+        if (q.op === 'upsert') {
+            const clave = q.onConflict || 'id';
+            for (const row of [].concat(q.payload)) {
+                const existente = rows.find(r => String(r[clave]) === String(row[clave]));
+                if (existente) Object.assign(existente, row); else rows.push({ ...row });
+            }
+            return { data: null, error: null };
+        }
         if (q.op === 'insert') {
             for (const row of [].concat(q.payload)) rows.push({ id: rows.length + 1, ...row });
             return { data: null, error: null };
@@ -154,6 +162,7 @@ function fakeSupabase({ tables = {}, rpc = {}, fail = {} } = {}) {
                 return api;
             },
             insert(rows) { q.op = 'insert'; q.payload = rows; return api; },
+            upsert(rows, options = {}) { q.op = 'upsert'; q.payload = rows; q.onConflict = options.onConflict || null; return api; },
             update(values) { q.op = 'update'; q.payload = values; return api; },
             eq(key, value) { q.filters.push(['eq', key, value]); return api; },
             gte(key, value) { q.filters.push(['gte', key, value]); return api; },
